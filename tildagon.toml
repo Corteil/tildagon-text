@@ -1,0 +1,13 @@
+[app]
+name = "TildaText"
+category = "Apps"
+
+[entry]
+class = "TildaTextApp"
+
+[metadata]
+author = "Corteil"
+license = "MIT"
+url = "https://github.com/Corteil/tildagon-text"
+description = "A text and Python editor for the badge (speed test for now)"
+version = "0.0.1"
