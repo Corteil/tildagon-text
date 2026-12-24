@@ -5,7 +5,7 @@ in them that changed are sent.
 """
 import time
 
-from .editor import cut
+from .editor import cut, picked_part
 from .textmode import COLS, FULL, MONO, ROWS, TextMode
 
 INK, BAR, DIM, PICKED = 0x0F, 0x1F, 0x08, 0x70
@@ -184,17 +184,6 @@ class Monitor:
         self.screen.close()
 
 
-def _selected(selection, line, start, end, length, cols):
-    """The columns selected in a row that shows start to end of a line, or None. The end of
-    a line counts as a character, so an empty line shows that it is selected."""
-    (first, a), (last, b) = selection
-    if not first <= line <= last:
-        return None
-    a = max(a if line == first else 0, start)
-    b = min(b if line == last else length + 1, end if end < length else start + cols)
-    return (a - start, b - start) if a < b else None
-
-
 def layout(buffer, view, gutter, title, status, panel=None):
     """The 30 rows for the editor, the cursor, and where the panel's lines are: (row, column,
     width, how many). panel: (title, lines, picked, cursor)."""
@@ -217,7 +206,7 @@ def layout(buffer, view, gutter, title, status, panel=None):
             if len(buffer.cuts) >= 80:
                 buffer.cuts.clear()
             pieces = buffer.cuts[key] = tuple(cut(buffer.pieces(text, quote), start, end))
-        part = selection and _selected(selection, line, start, end, len(text), view.cols)
+        part = selection and picked_part(selection, line, start, end, len(text), view.cols)
         rows.append(("text", number, pieces, gutter, part) if part else ("text", number, pieces, gutter))
     rows.append(bar(status))
     cursor = (cursor[0] + 1, cursor[1] + gutter) if cursor else None

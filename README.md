@@ -21,8 +21,8 @@ been tested on a computer so far.
 | File, in the menu | Save, Save as, Open, New |
 | Edit, in the menu | Undo, Redo, Copy line, Cut line, Paste, Complete word, Find, Find next, Go to line |
 | Arrows | Move |
-| Shift + Left / Right | Start / end of the line |
-| Shift + Up / Down, Triangle / Cross, badge A / D | Page up / down |
+| Shift + arrows | Select text |
+| Triangle / Cross, badge A / D | Page up / down |
 | Shift + Backspace | Delete forwards |
 | Square, Shift + Square | Run, show the output again |
 | Circle, Shift + Circle | Console, clear it |
@@ -32,6 +32,7 @@ been tested on a computer so far.
 | Logo + Left / Right | Start / end of the line |
 | Logo + Up / Down | Page up / down |
 | Logo + Shift + Up / Down | Top / end of the file |
+| Logo + Shift + Left / Right | Select to the start / end of the line |
 | Tab after a word | Finish it, or list what it could be |
 | Tab, Shift + Tab | Indent, and back |
 | Ctrl + R | Run |
@@ -57,7 +58,9 @@ On the monitor the mouse also has a pointer, a highlighted character. Click in t
 on a menu line to pick it, beside a menu to go back, or on the bottom line to do what it says (as in
 "Escape: menu"). Typing hides the pointer until the mouse moves. The badge's own screen has none.
 
-Drag to select text, past the top, bottom or side to scroll. Then typing or Paste replaces it, Backspace or Delete
+Drag to select text, past the top, bottom or side to scroll.
+
+With text selected, by dragging or with Shift + arrows, typing or Paste replaces it, Backspace or Delete
 removes it, Copy and Cut take just that, and Tab or Shift + Tab moves its lines in or out. An arrow key or a
 click lets it go. With nothing selected, Copy and Cut take whole lines.
 

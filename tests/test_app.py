@@ -1024,14 +1024,66 @@ __app_export__ = Mine
                 self.check(app, pointer=True)
             app._switch_monitor()
 
-    def test_leaving_the_monitor_drops_the_selection(self):
+    def test_leaving_the_monitor_keeps_the_selection(self):
         app = self.app
         b, g = self.start("one two")
         self.drag((1, g), (1, g + 3))
         app._switch_monitor()
-        self.assertIsNone(b.selection())
-        key("x")
-        self.assertIn("one", b.lines[0])
+        self.assertEqual(b.selected(), ["one"])
+        self.assertIn("3 characters", screen_words(app))
+
+    def test_shift_and_arrows_select(self):
+        app = self.app
+        for on_monitor in (False, True):
+            app._edit(Buffer("  one two\nab\nthree four", "/a.py"))
+            if on_monitor:
+                app._switch_monitor()
+            b = app.buffer
+            for name, at, picked in (("RIGHT", (0, 1), [" "]), ("RIGHT", (0, 2), ["  "]), ("LEFT", (0, 1), [" "]),
+                                     ("LEFT", (0, 0), None), ("END", (0, 9), ["  one two"]),
+                                     ("DOWN", (1, 2), ["  one two", "ab"]),
+                                     ("DOWN", (2, 9), ["  one two", "ab", "three fou"]),  # keeps its column
+                                     ("UP", (1, 2), ["  one two", "ab"]), ("RIGHT", (2, 0), ["  one two", "ab", ""])):
+                key(name, shift=True)
+                settle(app)
+                self.assertEqual((b.row, b.col), at, name)
+                self.assertEqual(b.selected() if picked else b.selection(), picked, name)
+                screen_words(app)
+            self.assertEqual(app._status(), "Lines 1 to 2 selected")
+            if on_monitor:
+                self.assertEqual(self.picked_out(), ["  one two ", "ab "])
+            key("RIGHT")
+            self.assertEqual((b.selection(), (b.row, b.col)), (None, (2, 0)))
+            key("RIGHT")
+            key("RIGHT")
+            key("LEFT", shift=True)  # backwards
+            key("LEFT", shift=True)
+            key("x")
+            self.assertEqual(b.lines[2], "xree four")
+
+    def test_shift_and_a_held_arrow_goes_on(self):
+        app = self.app
+        app._edit(Buffer("abcdefgh"))
+        kbd = lambda n: fake.Button(n, "Keyboard", fake.TYPES.get(fake.PARENTS.get(n)))
+        for n in ("LSHIFT", "SHIFT", "RIGHT"):
+            fake.emit(fake.Down(kbd(n)))
+        for _ in range(3):
+            fake.now[0] += 500
+            app.update(0)
+        self.assertEqual(app.buffer.selected(), ["abcd"])
+        for n in ("RIGHT", "SHIFT", "LSHIFT"):
+            fake.emit(fake.Up(kbd(n)))
+
+    def test_logo_and_shift_select_to_the_ends_of_the_line(self):
+        app = self.app
+        app._edit(Buffer("one two"))
+        logo = fake.Button("SOLDERPARTY", "Keyboard")
+        fake.emit(fake.Down(logo))
+        key("RIGHT", shift=True)
+        self.assertEqual(app.buffer.selected(), ["one two"])
+        key("RIGHT")
+        self.assertIsNone(app.buffer.selection())
+        fake.emit(fake.Up(logo))
 
     def test_click_in_a_menu(self):
         app = self.app

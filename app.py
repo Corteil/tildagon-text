@@ -17,7 +17,7 @@ from system.scheduler.events import (RequestForegroundPopEvent, RequestForegroun
                                      RequestStopAppEvent)
 
 from . import files
-from .editor import Buffer, View, cut
+from .editor import Buffer, View, cut, picked_part
 
 COLOURS = ((0.9, 0.9, 0.9), (1.0, 0.6, 0.2), (0.4, 1.0, 0.4), (0.55, 0.55, 0.55),
            (0.4, 0.8, 1.0))  # plain, keyword, string, comment, number
@@ -42,17 +42,18 @@ _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 
 SHIFTED = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
            "BACKSPACE": "DELETE", "TAB": "UNTAB"}
+SELECTS = ("UP", "DOWN", "LEFT", "RIGHT", "HOME", "END")  # with Shift, in the text
 LOGO = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END"}  # with the logo key held
 # The keyboard's driver sets its lights with Fn and these, and sends them to us as well.
 LIGHTS = ("SQUARE", "TRIANGLE", "CROSS", "CIRCLE", "CLOUD", "DIAMOND", "SOLDERPARTY", "ESCAPE", "SPACE",
           "RIGHT", "DOWN")
 SHAPES = ("SQUARE", "CIRCLE", "CLOUD", "DIAMOND")
-KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
+KEYS = ("Escape: menu", "Shift+arrows: select",
         "Shift+Backspace:", " delete forwards", "Tab: finish a word", "Tab, Shift+Tab:", " indent", "Square: run", " Shift: output",
         "Circle: console", " Shift: clear it", "Cloud: save", " Shift: open",
         "Diamond: find next", " Shift: find", "Triangle/Cross:", " page up/down", " Shift: top/end",
         "Logo+Left/Right:", " start/end of line", "Logo+Up/Down:", " page up/down", " Shift: top/end",
-        "Ctrl+R run",
+        "Logo+Shift+", " Left/Right: select", " to the line's ends", "Ctrl+R run",
         "Ctrl+K console", "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
         " (again: next too)", "Ctrl+V paste above",
@@ -259,7 +260,7 @@ class TildaTextApp(app.App):
 
     def _new_view(self):
         self.view = View(self.buffer, 20, 8)
-        self.drag = self.buffer.anchor = None  # the badge's screen doesn't show a selection
+        self.drag = None
         self._fit()
         self.changed = True
 
@@ -967,7 +968,7 @@ class TildaTextApp(app.App):
             b.replace(["", before[:len(before) - len(before.lstrip())]])
         elif name in ("TAB", "UNTAB"):
             b.indent(shift or name == "UNTAB")
-        elif name in ("LEFT", "RIGHT") and not shift:
+        elif name in ("LEFT", "RIGHT"):
             b.row, b.col = first if name == "LEFT" else last
             b.anchor = None
         else:
@@ -975,8 +976,23 @@ class TildaTextApp(app.App):
             return False
         return True
 
+    def _select(self, name):
+        """Move the cursor, selecting from where it was, or from where the selection began."""
+        b, view = self.buffer, self.view
+        start = b.anchor or (b.row, b.col)
+        self.taking = None
+        if name in ("UP", "DOWN"):
+            view.move(-1 if name == "UP" else 1)
+        else:
+            view.want = None
+            {"LEFT": b.left, "RIGHT": b.right, "HOME": b.home, "END": b.end}[name]()
+        b.anchor = start if start != (b.row, b.col) else None
+
     def _edit_key(self, name, shift):
         b, view = self.buffer, self.view
+        if shift and name in SELECTS:
+            self._select(name)
+            return
         if name != "ESCAPE" and b.selection() and self._selection_key(name, shift):
             self.taking = view.want = None
             return
@@ -1056,18 +1072,23 @@ class TildaTextApp(app.App):
                 self.changed, draw = True, True
         return draw
 
+    def _selection(self):
+        """What is selected, in words, or None."""
+        selection = self.buffer.selection()
+        if not selection:
+            return None
+        (row, col), (last, end) = selection
+        if row == last:
+            return "%d character%s" % (end - col, "" if end - col == 1 else "s")
+        if not end:
+            last -= 1  # up to the end of the line before
+        return "Line %d" % (row + 1) if row == last else "Lines %d to %d" % (row + 1, last + 1)
+
     def _status(self):
         b = self.buffer
-        selection = b.selection()
+        selection = self._selection()
         if selection and not self.message:
-            (row, col), (last, end) = selection
-            if row != last and not end:
-                last -= 1  # up to the end of the line before
-                if row == last:
-                    return "Line %d selected" % (row + 1)
-            if row != last:
-                return "Lines %d to %d selected" % (row + 1, last + 1)
-            return "%d character%s selected" % (end - col, "" if end - col == 1 else "s")
+            return selection + " selected"
         return self.message or "Line %d of %d, column %d" % (b.row + 1, len(b.lines), b.col + 1)
 
     def _title(self):
@@ -1131,15 +1152,20 @@ class TildaTextApp(app.App):
         size = min(cell / ratio, step * 1.1)
         self._centred(ctx, -89, 14, HEAD, self._title(), 16)
         b = self.buffer
-        status = self.message or "%d:%d" % (b.row + 1, b.col + 1)
+        status = self.message or self._selection() or "%d:%d" % (b.row + 1, b.col + 1)
         self._centred(ctx, 90, 13, HEAD if self.message else DIM, status, 17)
         ctx.text_align = ctx.LEFT
         ctx.font_size = size
         top = -(rows - 1) * step / 2
         x = LEFT + self.gutter * cell
         shown, cursor = self.view.shown()
+        selection = b.selection()
         for n, (line, start, end) in enumerate(shown):
             y = top + n * step
+            part = selection and picked_part(selection, line, start, end, len(b.lines[line]), self.view.cols)
+            if part:
+                ctx.rgb(0.15, 0.25, 0.55).rectangle(x + part[0] * cell, y - step / 2,
+                                                    (part[1] - part[0]) * cell, step).fill()
             if self.gutter:
                 number = str(line + 1)
                 ctx.rgb(*DIM).move_to(LEFT + (self.gutter - 1 - len(number)) * cell, y).text(number)

@@ -495,3 +495,14 @@ def cut(pieces, start, end):
             skip = max(0, start - col)
             out.append((max(0, col - start), text[skip:end - col], kind))
     return out
+
+
+def picked_part(selection, line, start, end, length, cols):
+    """The columns selected in a row that shows start to end of a line, or None. The end of
+    a line counts as a character, so an empty line shows that it is selected."""
+    (first, a), (last, b) = selection
+    if not first <= line <= last:
+        return None
+    a = max(a if line == first else 0, start)
+    b = min(b if line == last else length + 1, end if end < length else start + cols)
+    return (a - start, b - start) if a < b else None
