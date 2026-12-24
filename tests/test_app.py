@@ -159,9 +159,11 @@ class AppTest(unittest.TestCase):
         key("Y", ctrl=True)
         self.assertEqual(app.buffer.lines, ["one two"])
         key("ESCAPE")
+        pick(app, "Edit")
         pick(app, "Undo")
         self.assertEqual((app.buffer.lines, app.panel), (["one "], None))
         key("ESCAPE")
+        pick(app, "Edit")
         pick(app, "Redo")
         self.assertEqual(app.buffer.lines, ["one two"])
         key("Y", ctrl=True)
@@ -214,12 +216,36 @@ class AppTest(unittest.TestCase):
         app._edit(Buffer("a\nb\nc"))
         for text in ("Copy line", "Copy next line", "Paste"):
             key("ESCAPE")
+            pick(app, "Edit")
             pick(app, text)
         self.assertEqual(app.buffer.lines, ["a", "b", "a", "b", "c"])
         for text in ("Cut line",):
             key("ESCAPE")
+            pick(app, "Edit")
             pick(app, text)
         self.assertEqual(app.buffer.lines, ["a", "b", "b", "c"])
+
+    def test_the_edit_page(self):
+        app = self.app
+        app._edit(Buffer("a\nb\nc"))
+        line = lambda: app.panel.items[app.panel.at][0]
+        key("ESCAPE")
+        pick(app, "Edit")
+        self.assertIn("Go to line", screen_words(app))
+        pick(app, "Cut line")
+        key("ESCAPE")
+        pick(app, "Edit")
+        self.assertEqual(line(), "Cut next line")  # ready to go on
+        key("ENTER")
+        self.assertEqual((app.clip, app.buffer.lines), (["a", "b"], ["c"]))
+        key("DOWN")
+        key("ESCAPE")
+        pick(app, "Edit")
+        self.assertEqual(line(), "Undo")
+        key("ESCAPE")
+        self.assertEqual((app.panel.title, line()), ("TildaText", "Edit"))
+        key("ESCAPE")
+        self.assertIsNone(app.panel)
 
     def test_holding_ctrl_x_cuts_one_line(self):
         app = self.app
@@ -236,6 +262,7 @@ class AppTest(unittest.TestCase):
         app._edit(Buffer("cat\ndog\na Cat\nx y"))
         at = lambda: (app.buffer.row, app.buffer.col, app.message)
         key("ESCAPE")
+        pick(app, "Edit")
         self.assertNotIn("Find next", [i[0] for i in app.panel.items])
         pick(app, "Find")
         typed("cat\n")
@@ -248,6 +275,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(at(), (0, 0, "From the top"))
         app.message = ""
         key("ESCAPE")
+        pick(app, "Edit")
         pick(app, "Find next")
         self.assertEqual(at(), (2, 2, ""))
         key("F", ctrl=True)
@@ -279,6 +307,7 @@ class AppTest(unittest.TestCase):
         settle(app)
         self.assertIn("line 150", screen_words(app))
         key("ESCAPE")
+        pick(app, "Edit")
         pick(app, "Go to line")
         typed("999\n")
         self.assertEqual(app.buffer.row, 199)
@@ -306,7 +335,9 @@ class AppTest(unittest.TestCase):
         key("TAB")
         self.assertEqual((app.message, app.buffer.lines[2]), ("Nothing to add", "while   speed_y"))
         key("ESCAPE")
+        pick(app, "Edit")
         self.assertIn("Complete word", [i[0] for i in app.panel.items])
+        key("ESCAPE")
         key("ESCAPE")
         app._edit(Buffer("whi", "a.txt"))
         app.buffer.last()

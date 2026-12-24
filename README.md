@@ -17,7 +17,8 @@ been tested on a computer so far.
 
 | Key | Does |
 |---|---|
-| Escape, or badge C | Menu: Run, Output, Console, Save, Undo, Redo, Copy line, Cut line, Paste, Complete word, Find, Find next, Go to line, Save as, Open, New, Settings, Monitor, Keys, Leave |
+| Escape, or badge C | Menu: Run, Output, Console, Clear console, Save, Edit, Save as, Open, New, Settings, Monitor, Keys, Leave |
+| Edit, in the menu | Undo, Redo, Copy line, Cut line, Paste, Complete word, Find, Find next, Go to line |
 | Arrows | Move |
 | Shift + Left / Right | Start / end of the line |
 | Shift + Up / Down, Triangle / Cross, badge A / D | Page up / down |

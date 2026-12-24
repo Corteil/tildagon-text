@@ -585,24 +585,10 @@ class TildaTextApp(app.App):
             self._switch_monitor()
             self._menu("Monitor")
         items = [
-            ("Save", self.save), ("Save as", self.save_as), ("Open", self.open), ("New", self.new),
+            ("Save", self.save), ("Edit", self._edit_menu), ("Save as", self.save_as),
+            ("Open", self.open), ("New", self.new),
             ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
             ("Keys", lambda: self._list_keys()), ("Leave", self.leave)]
-        items.insert(1, ("Go to line", self.go_to_line))
-        if self.sought:
-            items.insert(1, ("Find next", self.find_next))
-        items.insert(1, ("Find", self.find))
-        b = self.buffer
-        if b.python and b.lines[b.row][:b.col][-1:].strip():  # for a keyboard without Tab
-            items.insert(1, ("Complete word", self._complete_from_menu))
-        if self.clip:
-            items.insert(1, ("Paste", self.paste))
-        items.insert(1, ("Cut next line" if self._goes_on("cut") else "Cut line", self.cut))
-        items.insert(1, ("Copy next line" if self._goes_on("copy") else "Copy line", self.copy))
-        if self.buffer.redos:
-            items.insert(1, ("Redo", lambda: self.undo(True)))
-        if self.buffer.undos:
-            items.insert(1, ("Undo", self.undo))
         if self.program:
             items.insert(0, ("Clear console", self.clear_console))
         items.insert(0, ("Console", self.show_console))
@@ -612,6 +598,28 @@ class TildaTextApp(app.App):
             items.insert(0, ("Run", self.run_file))
         n = [i for i, item in enumerate(items) if item[0].startswith(at)]
         self.panel = Menu("TildaText", items, at=n[0])
+
+    def _edit_menu(self):
+        b = self.buffer
+        items = []
+        if b.undos:
+            items.append(("Undo", self.undo))
+        if b.redos:
+            items.append(("Redo", lambda: self.undo(True)))
+        at = len(items)  # to go on copying or cutting: that line
+        copying, cutting = self._goes_on("copy"), self._goes_on("cut")
+        items.append(("Copy next line" if copying else "Copy line", self.copy))
+        items.append(("Cut next line" if cutting else "Cut line", self.cut))
+        if self.clip:
+            items.append(("Paste", self.paste))
+        if b.python and b.lines[b.row][:b.col][-1:].strip():  # for a keyboard without Tab
+            items.append(("Complete word", self._complete_from_menu))
+        items.append(("Find", self.find))
+        if self.sought:
+            items.append(("Find next", self.find_next))
+        items.append(("Go to line", self.go_to_line))
+        self.panel = Menu("Edit", items, lambda: self._menu("Edit"),
+                          at if copying else at + 1 if cutting else 0)
 
     def _list_keys(self):
         self.panel = Menu("Keys", [(text, lambda: None) for text in KEYS], lambda: self._menu("Keys"))
