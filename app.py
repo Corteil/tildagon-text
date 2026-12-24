@@ -585,8 +585,7 @@ class TildaTextApp(app.App):
             self._switch_monitor()
             self._menu("Monitor")
         items = [
-            ("Save", self.save), ("Edit", self._edit_menu), ("Save as", self.save_as),
-            ("Open", self.open), ("New", self.new),
+            ("File", self._file_menu), ("Edit", self._edit_menu),
             ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
             ("Keys", lambda: self._list_keys()), ("Leave", self.leave)]
         if self.program:
@@ -598,6 +597,10 @@ class TildaTextApp(app.App):
             items.insert(0, ("Run", self.run_file))
         n = [i for i, item in enumerate(items) if item[0].startswith(at)]
         self.panel = Menu("TildaText", items, at=n[0])
+
+    def _file_menu(self):
+        self.panel = Menu("File", [("Save", self.save), ("Save as", self.save_as), ("Open", self.open),
+                                   ("New", self.new)], lambda: self._menu("File"))
 
     def _edit_menu(self):
         b = self.buffer

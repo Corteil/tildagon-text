@@ -133,8 +133,10 @@ class AppTest(unittest.TestCase):
     def test_every_menu_draws(self):
         app = self.app
         for on in (False, True):
-            for item in ("Settings", "Keys", "Save as", "Open"):
+            for item in ("Settings", "Keys", "File", "Edit", "Save as", "Open"):
                 key("ESCAPE")
+                if item in ("Save as", "Open"):
+                    pick(app, "File")
                 pick(app, item)
                 settle(app)
                 screen_words(app)
@@ -224,6 +226,14 @@ class AppTest(unittest.TestCase):
             pick(app, "Edit")
             pick(app, text)
         self.assertEqual(app.buffer.lines, ["a", "b", "b", "c"])
+
+    def test_the_file_page(self):
+        app = self.app
+        key("ESCAPE")
+        pick(app, "File")
+        self.assertEqual([i[0] for i in app.panel.items], ["Save", "Save as", "Open", "New"])
+        key("ESCAPE")
+        self.assertEqual((app.panel.title, app.panel.items[app.panel.at][0]), ("TildaText", "File"))
 
     def test_the_edit_page(self):
         app = self.app
