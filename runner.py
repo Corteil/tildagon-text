@@ -30,6 +30,8 @@ class Output:
     def __init__(self):
         self.lines = [("", PLAIN)]
         self.count = 1      # lines ever started
+        self.kept = (0, self.lines)  # how many came before the first one kept, and the lines:
+        # together, for a reader in another thread
         self.version = 0    # goes up with every change
 
     def write(self, text, kind=PLAIN):
@@ -51,7 +53,9 @@ class Output:
         self.lines.append(("", PLAIN))
         self.count += 1
         if len(self.lines) > MOST_LINES + 50:  # not for every line: moving them takes time
+            first = self.kept[0] + len(self.lines) - MOST_LINES
             self.lines = self.lines[-MOST_LINES:]
+            self.kept = (first, self.lines)
 
     def fresh_line(self):
         if self.lines[-1][0]:

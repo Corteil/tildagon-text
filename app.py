@@ -55,7 +55,8 @@ KEYS = ("Escape: menu", "Shift+arrows: select",
         "Diamond: find next", " Shift: find", "Triangle/Cross:", " page up/down", " Shift: top/end",
         "Logo+Left/Right:", " start/end of line", "Logo+Up/Down:", " page up/down", " Shift: top/end",
         "Logo+Shift+", " Left/Right: select", " to the line's ends", "Ctrl+R run",
-        "Ctrl+K console", "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
+        "Ctrl+K console", "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+W close",
+        "Ctrl+Tab: next file", "Logo+Tab: next file", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
         " (again: next too)", "Ctrl+V paste above",
         "Ctrl+F find", "Ctrl+G find next", "Ctrl+L go to line", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
@@ -147,6 +148,7 @@ class TildaTextApp(app.App):
         self.clip_part = False  # they were a selection, so not whole lines
         self.drag = None        # (row, col) where the mouse button went down in the text, while it is
         self.clicked = None     # (when, row, col) of the last click in the text, for a double click
+        self.drag_in = None     # the output or console page it is in, or None: the text
         self.drag_at = 0        # when dragging at the edge last scrolled
         self.taking = None      # how the last copy or cut left things, while it can go on
         self.sought = ""        # what was last looked for
@@ -158,6 +160,8 @@ class TildaTextApp(app.App):
         self.shown_at = 0
         self.mouse_x = self.mouse_y = None  # the pointer, in half pixels; None until a mouse moves
         self.pressed = {}       # badge button: when it last came, while it is held
+        self.opened = []        # a View of each open file
+        self.view = None        # the one shown; self.buffer is its text
         self._edit(Buffer())
         eventbus.on(ButtonDownEvent, self._down, self)
         eventbus.on(ButtonUpEvent, self._up, self)
@@ -257,12 +261,73 @@ class TildaTextApp(app.App):
     # ---- the text --------------------------------------------------------
 
     def _edit(self, buffer):
+        """Show a buffer in place of the one shown."""
         self.buffer = buffer
         self._new_view()
 
+    def _add(self, buffer):
+        """Show another buffer, beside those open. An untouched new file makes way for it."""
+        b = self.buffer
+        if b.path or b.modified or b.lines != [""]:
+            self._put_away()
+            self.view = None
+        self._edit(buffer)
+
+    def _put_away(self):
+        """The text shown is about to go behind another: drop what can be worked out again."""
+        self.buffer._pieces, self.buffer.cuts = {}, {}
+        self.drag = self.clicked = self.taking = None
+
+    def _show(self, view):
+        """Go to another open file, where it was left."""
+        if view is not self.view:
+            self._put_away()
+            self.view, self.buffer = view, view.buffer
+            self._fit()
+        self.changed = True
+
+    def _opened_as(self, path):
+        """The view of an open file, or None."""
+        for view in self.opened:
+            if path and view.buffer.path == path:
+                return view
+        return None
+
+    def next_file(self, back=False):
+        n = len(self.opened)
+        if n < 2:
+            self._say("No other file open")
+            return
+        if self.panel:
+            self._close_panel()
+            if self.program.running():
+                self._say("Still running")
+        self._show(self.opened[(self.opened.index(self.view) + (-1 if back else 1)) % n])
+
+    def close(self):
+        def done():
+            self._close_panel()
+            at = self.opened.index(self.view)
+            if len(self.opened) == 1:
+                self._edit(Buffer())
+            else:
+                gone = self.view
+                self._show(self.opened[at + 1 if at + 1 < len(self.opened) else at - 1])
+                self.opened.remove(gone)
+            gc.collect()
+            self.taking = None
+            self._say("Closed")
+        self._saved_first(done)
+
     def _new_view(self):
-        self.view = View(self.buffer, 20, 8)
+        old, self.view = self.view, View(self.buffer, 20, 8)
+        if old in self.opened:
+            self.opened[self.opened.index(old)] = self.view
+        else:
+            self.opened.append(self.view)
         self.drag = None
+        if self.panel and self.panel.full:
+            self.panel.anchor = None
         self._fit()
         self.changed = True
 
@@ -282,22 +347,22 @@ class TildaTextApp(app.App):
         self.message, self.message_at = text, time.ticks_ms()
         self.changed = True
 
-    def _saved_first(self, then):
-        """Do then(), after asking about changes that aren't saved."""
+    def _saved_first(self, then, without=None):
+        """Do then(), after asking about changes that aren't saved. without: what to do instead
+        if they needn't be."""
         if not self.buffer.modified:
             then()
             return
-        self.panel = Menu("Not saved", [("Save", lambda: self.save(then)), ("Don't save", then),
-                                        ("Cancel", self._close_panel)])
+        title = "Not saved" if len(self.opened) == 1 else "Save %s?" % self.buffer.name()
+        self.panel = Menu(title, [("Save", lambda: self.save(then)), ("Don't save", without or then),
+                                  ("Cancel", self._close_panel)])
 
     def new(self):
-        def done():
-            self._edit(Buffer())
-            self._close_panel()
-        self._saved_first(done)
+        self._add(Buffer())
+        self._close_panel()
 
     def open(self):
-        self._saved_first(lambda: self._browse(self.folder))
+        self._browse(self.folder)
 
     def _browse(self, folder):
         try:
@@ -318,26 +383,30 @@ class TildaTextApp(app.App):
         self.panel = Menu(folder, items or [("(empty)", self._close_panel)])
 
     def _load(self, path):
+        """Open a file, or go to it if it is open. True if it is now shown."""
+        view = self._opened_as(path)
+        if view:
+            self._show(view)
+            self._close_panel()
+            return True
         try:
             buffer = Buffer(files.read(path), path)
             files.check_room(len(buffer.lines))
         except (OSError, ValueError) as e:
             self._say("Can't open: %s" % e)
-            return
+            return False
         except MemoryError:
             buffer = None
-            if self.buffer.path and not self.buffer.modified:  # it is saved: make room, try again
-                self._edit(Buffer())
-                gc.collect()
-                self._load(path)
-            else:
-                self._say("Too big for the memory")
-            return
-        self._edit(buffer)
+            gc.collect()
+            alone = len(self.opened) == 1 and self.buffer.lines == [""]
+            self._say("Too big for the memory" if alone else "No room: close a file")
+            return False
+        self._add(buffer)
         self._close_panel()
         left = files.free()
         if left is not None and left < files.ROOM:
             self._say("Memory nearly full")
+        return True
 
     def save(self, then=None):
         if self.buffer.path:
@@ -353,6 +422,8 @@ class TildaTextApp(app.App):
                 path = files.join(self.folder, path)
             if path.endswith("/") or files.is_dir(path):
                 self._say("Type a file name")
+            elif self._opened_as(path) not in (None, self.view):
+                self._say("That file is open")  # two texts for one file: one would be lost
             elif path != self.buffer.path and files.exists(path):
                 self.panel = Menu("Replace it?", [("No", again), ("Replace", lambda: self._write(path, then))],
                                   again)
@@ -528,6 +599,8 @@ class TildaTextApp(app.App):
             return False
         part, names = found
         page = self.panel  # the console, or None
+        if page:
+            page.anchor = None
 
         def put(name):
             self.panel = page
@@ -623,8 +696,9 @@ class TildaTextApp(app.App):
     def _to_error(self):
         p, b = self.program, self.buffer
         if b.path != p.path:
-            self._say("Open that file first")
-            return
+            if not self._load(p.path):
+                return
+            b = self.buffer
         self._close_panel()
         b.anchor = None
         b.row = min(p.line, len(b.lines)) - 1
@@ -646,11 +720,23 @@ class TildaTextApp(app.App):
                 self._say("App closed")
 
     def leave(self):
-        def done():
+        """Ask about each file that isn't saved, the one shown first."""
+        start, let_go = self.buffer, []
+
+        def ask():
+            at = self.opened.index(self.view)
+            for view in self.opened[at:] + self.opened[:at]:
+                if view.buffer.modified and view.buffer not in let_go:
+                    self._show(view)
+                    self._saved_first(ask, lambda: (let_go.append(view.buffer), ask()))
+                    return
+            for view in self.opened:  # by its text: saving under a new name makes a new view
+                if view.buffer is start:
+                    self._show(view)
             self._close_panel()
             self._close_monitor()
             self.minimise()
-        self._saved_first(done)
+        ask()
 
     # ---- menus -----------------------------------------------------------
 
@@ -678,8 +764,25 @@ class TildaTextApp(app.App):
         self.panel = Menu("TildaText", items, at=n[0])
 
     def _file_menu(self):
-        self.panel = Menu("File", [("Save", self.save), ("Save as", self.save_as), ("Open", self.open),
-                                   ("New", self.new)], lambda: self._menu("File"))
+        items = [("Save", self.save), ("Save as", self.save_as), ("Open", self.open), ("New", self.new),
+                 ("Close", self.close)]
+        if len(self.opened) > 1:
+            items.append(("Open files: %d" % len(self.opened), self._open_files))
+        self.panel = Menu("File", items, lambda: self._menu("File"))
+
+    def _open_files(self):
+        def go(view):
+            self._close_panel()
+            self._show(view)
+        names = [view.buffer.name() for view in self.opened]
+        items = []
+        for view, name in zip(self.opened, names):
+            b = view.buffer
+            text = name + ("*" if b.modified else "")
+            if b.path and names.count(name) > 1:
+                text += "  " + files.parent(b.path)
+            items.append((text, lambda view=view: go(view)))
+        self.panel = Menu("Open files", items, self._file_menu, self.opened.index(self.view))
 
     def _edit_menu(self):
         b = self.buffer
@@ -775,7 +878,7 @@ class TildaTextApp(app.App):
         shift, self.shift = self.shift, False
         ctrl, self.held_name = self.ctrl, name
         if self.logo:
-            name, ctrl = LOGO.get(name), False
+            name, ctrl = ("TAB", True) if name == "TAB" else (LOGO.get(name), False)
             if not name:
                 return
         self._do_key(name, shift, ctrl)
@@ -809,12 +912,17 @@ class TildaTextApp(app.App):
 
     def _drag_on(self):
         """Select from where the button went down to the pointer. At an edge, a bit beyond it."""
-        from .monitor import COLS
+        from .monitor import COLS, TEXT_ROWS
         b = self.buffer
-        if self.panel:  # opened meanwhile
+        if self.panel is not self.drag_in:  # another page opened meanwhile
             self.drag = None
             return
         row, col = self.monitor.pointer
+        if self.panel:
+            self.panel.drag(self.drag, row - 1, col, TEXT_ROWS)
+            self.drag_at = time.ticks_ms()
+            self.changed = True
+            return
         before = b.row, b.col
         self.view.click(row - 1, (-1 if col == 0 else COLS if col == COLS - 1 else col) - self.gutter, True)
         b.anchor = self.drag if self.drag != (b.row, b.col) else None
@@ -826,7 +934,7 @@ class TildaTextApp(app.App):
     def _at_edge(self):
         from .monitor import COLS, ROWS
         row, col = self.monitor.pointer
-        return row in (0, ROWS - 1) or not self.buffer.wrap and (col < max(1, self.gutter) or col == COLS - 1)
+        return row in (0, ROWS - 1) or not self.panel and not self.buffer.wrap and (col < max(1, self.gutter) or col == COLS - 1)
 
     def _click(self):
         """The left button, at the pointer."""
@@ -835,7 +943,12 @@ class TildaTextApp(app.App):
         row, col = self.monitor.pointer
         page = self.panel
         last, self.clicked = self.clicked, None
-        if row == ROWS - 1 and (not page or page.full):  # the bottom line says what a key does: do that
+        now = time.ticks_ms()
+        double = last and time.ticks_diff(now, last[0]) < DOUBLE_MS and row == last[1] and abs(col - last[2]) <= 1
+        if row == ROWS - 1 and page and page.full and page.selection():
+            page.anchor = None  # the line said how much is selected
+            self.changed = True
+        elif row == ROWS - 1 and (not page or page.full):  # the bottom line says what a key does: do that
             if not page or "Escape" in page.status():
                 self._do_key("ESCAPE")
             elif page.status().startswith("Enter"):
@@ -845,12 +958,18 @@ class TildaTextApp(app.App):
                 b = self.buffer
                 self.taking = b.anchor = None
                 self.view.click(row - 1, col - self.gutter)
-                now = time.ticks_ms()
-                if (last and time.ticks_diff(now, last[0]) < DOUBLE_MS and row == last[1]
-                        and abs(col - last[2]) <= 1 and b.select_word()):
+                if double and b.select_word():
                     self.drag = None  # a shake of the hand must not lose the word
                 else:
-                    self.drag, self.clicked = (b.row, b.col), (now, row, col)
+                    self.drag, self.drag_in, self.clicked = (b.row, b.col), None, (now, row, col)
+                self.changed = True
+        elif page.full:
+            if row and page.places:
+                if double and page.click(row - 1, col, True):
+                    self.drag = None
+                else:
+                    page.click(row - 1, col)
+                    self.drag, self.drag_in, self.clicked = page.anchor, page, (now, row, col)
                 self.changed = True
         elif isinstance(page, Menu) and self.monitor.box and not self.changed:  # the menu on the screen
             top, left, wide, lines = self.monitor.box
@@ -918,6 +1037,21 @@ class TildaTextApp(app.App):
                     (self.panel.back or self._close_panel)()
                 elif ctrl and self.panel.full and name.lower() in ("r", "k"):
                     self.run_file() if name.lower() == "r" else self.show_console()
+                elif ctrl and self.panel.full and name.lower() == "c":
+                    text = self.panel.selected()
+                    if text:
+                        self.clip, self.clip_part, self.taking = text, True, None
+                        self._say_clip("copied")
+                    else:
+                        self._say("Nothing selected")
+                elif ctrl and self.panel.full and name.lower() == "v":
+                    wrong = self.panel.paste(self.clip) if self.clip else "Nothing to paste"
+                    if wrong:
+                        self._say(wrong)
+                    else:
+                        self._say_clip("pasted")
+                elif ctrl and self.panel.full and name == "TAB":
+                    self.next_file(shift)
                 elif name == "TAB" and not shift and self.panel is self.console and self._complete_console():
                     pass
                 elif ctrl and len(name) == 1:
@@ -927,7 +1061,7 @@ class TildaTextApp(app.App):
                         name = SHIFTED.get(name, name)
                     self.panel.key(name)
             elif ctrl:
-                self._ctrl_key(name)
+                self._ctrl_key(name, shift)
             else:
                 self._edit_key(name, shift)
         except Exception as e:
@@ -963,16 +1097,19 @@ class TildaTextApp(app.App):
             self.find() if shift else self.find_next()
         return True
 
-    def _ctrl_key(self, name):
+    def _ctrl_key(self, name, shift=False):
         b = self.buffer
         if name == "Z":  # with shift
             name = "y"
         if name in ("UP", "DOWN", "LEFT", "RIGHT"):
             b.anchor = None
+        if name == "TAB":
+            self.next_file(shift)
+            return
         action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file, "k": self.show_console,
                   "c": self.copy, "x": self.cut, "v": self.paste,
                   "f": self.find, "g": self.find_next, "l": self.go_to_line,
-                  "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
+                  "s": self.save, "o": self.open, "n": self.new, "w": self.close, "UP": b.first, "DOWN": b.last,
                   "LEFT": b.home, "RIGHT": b.end}.get(name.lower() if len(name) == 1 else name)
         if action:
             self.view.want = None
@@ -1117,17 +1254,21 @@ class TildaTextApp(app.App):
         return self.message or "Line %d of %d, column %d" % (b.row + 1, len(b.lines), b.col + 1)
 
     def _title(self):
-        return self.buffer.name() + ("*" if self.buffer.modified else "")
+        title = self.buffer.name() + ("*" if self.buffer.modified else "")
+        if len(self.opened) > 1:
+            title = "%d/%d %s" % (self.opened.index(self.view) + 1, len(self.opened), title)
+        return title
 
     def _show_monitor(self):
         from .monitor import COLS, TEXT_ROWS, bar, layout
         self.monitor.box = None
         if self.panel and self.panel.full:
             rows, cursor = self.panel.rows(COLS, TEXT_ROWS)
-            rows = [("text", "", ((0, text, kind),), 0) for text, kind in rows]
+            rows = [("text", "", ((0, text, kind),), 0) + ((mark,) if mark else ())
+                    for (text, kind), mark in zip(rows, self.panel.marks())]
             rows += [("text", "", (), 0)] * (TEXT_ROWS - len(rows))
             self.monitor.show([bar(" " + self.panel.title())] + rows
-                              + [bar(" " + (self.message or self.panel.status()))],
+                              + [bar(" " + (self.message or self.panel.chosen() or self.panel.status()))],
                               (cursor[0] + 1, cursor[1]) if cursor else None)
             return
         panel = None

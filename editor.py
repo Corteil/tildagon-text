@@ -19,6 +19,18 @@ def _kind(char):
     return 0 if _word(char) else 2
 
 
+def word_at(line, col):
+    """(start, end) of the word at a column, or of the run of spaces or of signs. None past the end."""
+    if col >= len(line):
+        return None
+    kind, a, b = _kind(line[col]), col, col + 1
+    while a and _kind(line[a - 1]) == kind:
+        a -= 1
+    while b < len(line) and _kind(line[b]) == kind:
+        b += 1
+    return a, b
+
+
 class _Step:
     """A change: these lines were at row, where there are now `count` lines."""
 
@@ -185,15 +197,10 @@ class Buffer:
 
     def select_word(self):
         """Select the word at the cursor, or the run of spaces or of signs. False at a line's end."""
-        line = self.lines[self.row]
-        if self.col >= len(line):
+        found = word_at(self.lines[self.row], self.col)
+        if not found:
             return False
-        kind, a, b = _kind(line[self.col]), self.col, self.col + 1
-        while a and _kind(line[a - 1]) == kind:
-            a -= 1
-        while b < len(line) and _kind(line[b]) == kind:
-            b += 1
-        self.anchor, self.col = (self.row, a), b
+        self.anchor, self.col = (self.row, found[0]), found[1]
         return True
 
     def replace(self, lines):

@@ -88,7 +88,7 @@ class AppTest(unittest.TestCase):
         app = self.app
         typed("one")
         self.save_as("x.txt")
-        key("N", ctrl=True)
+        key("W", ctrl=True)
         typed("two")
         self.save_as("x.txt")
         self.assertEqual(app.panel.title, "Replace it?")
@@ -231,7 +231,7 @@ class AppTest(unittest.TestCase):
         app = self.app
         key("ESCAPE")
         pick(app, "File")
-        self.assertEqual([i[0] for i in app.panel.items], ["Save", "Save as", "Open", "New"])
+        self.assertEqual([i[0] for i in app.panel.items], ["Save", "Save as", "Open", "New", "Close"])
         key("ESCAPE")
         self.assertEqual((app.panel.title, app.panel.items[app.panel.at][0]), ("TildaText", "File"))
 
@@ -431,7 +431,7 @@ class AppTest(unittest.TestCase):
         app._edit(Buffer("other"))
         app.show_output()
         key("ENTER")
-        self.assertEqual((app.message, app.buffer.lines), ("Open that file first", ["other"]))
+        self.assertEqual((app.panel, app.buffer.lines, len(app.opened)), (None, ["1 / 0"], 2))
 
     def test_input_and_scrolling(self):
         app = self.app
@@ -1159,15 +1159,254 @@ __app_export__ = Mine
                 f.write(name)
         files.read = read
         try:
-            for modified, fails, want in ((False, 1, "b"), (False, 9, ""), (True, 1, "a")):
-                app._edit(Buffer("a", self.dir.name + "/a"))
-                app.buffer.modified = modified
+            fails = 1
+            for lines, says in (([""], "Too big for the memory"), (["a"], "No room: close a file")):
                 del tries[:]
+                app._edit(Buffer("\n".join(lines)))
                 app._load(self.dir.name + "/b")
-                self.assertEqual(app.buffer.lines, [want])  # text that isn't saved is never let go
-                self.assertEqual(app.message, "" if want == "b" else "Too big for the memory")
+                self.assertEqual((app.message, app.buffer.lines, len(app.opened)), (says, lines, 1))
+            app._load(self.dir.name + "/b")  # there is room now
+            self.assertEqual((app.buffer.lines, len(app.opened)), (["b"], 2))
         finally:
             files.read = real
+
+    def three(self):
+        """Three files open, c.txt in front."""
+        for name in "abc":
+            with open("%s/%s.txt" % (self.dir.name, name), "w") as f:
+                f.write("\n".join(name + str(i) for i in range(50)))
+            self.app._load("%s/%s.txt" % (self.dir.name, name))
+        return self.app
+
+    def names(self):
+        return [view.buffer.name() for view in self.app.opened]
+
+    def test_several_files(self):
+        app = self.three()
+        self.assertEqual((self.names(), app._title()), (["a.txt", "b.txt", "c.txt"], "3/3 c.txt"))
+        key("TAB", ctrl=True)  # round to the first
+        typed("new ")
+        for _ in range(20):
+            key("DOWN")
+        key("RIGHT", shift=True)
+        settle(app)
+        top, place = app.view.top, (app.buffer.row, app.buffer.col, app.buffer.anchor)
+        self.assertTrue(top[0])
+        key("TAB", ctrl=True)
+        self.assertEqual((app._title(), app.buffer.row), ("2/3 b.txt", 0))
+        key("Z", ctrl=True)
+        self.assertEqual(app.message, "Nothing to undo")  # each has its own
+        fake.emit(fake.Down(fake.Button("SOLDERPARTY", "Keyboard")))  # the logo key, as well as Ctrl
+        key("TAB", shift=True)
+        fake.emit(fake.Up(fake.Button("SOLDERPARTY", "Keyboard")))
+        settle(app)
+        self.assertEqual((app._title(), app.view.top), ("1/3 a.txt*", top))
+        self.assertEqual((app.buffer.row, app.buffer.col, app.buffer.anchor), place)
+        key("Z", ctrl=True)
+        self.assertEqual((app.buffer.lines[0], app.buffer.modified), ("a0", True))
+        app._load(self.dir.name + "/c.txt")  # open already
+        self.assertEqual((app._title(), len(app.opened)), ("3/3 c.txt", 3))
+        key("N", ctrl=True)
+        key("N", ctrl=True)  # an untouched new file is enough
+        self.assertEqual(self.names(), ["a.txt", "b.txt", "c.txt", "new file"])
+
+    def test_copying_between_files(self):
+        app = self.three()
+        key("C", ctrl=True)
+        key("TAB", ctrl=True)
+        key("V", ctrl=True)
+        self.assertEqual((app.buffer.name(), app.buffer.lines[:2]), ("a.txt", ["c0", "a0"]))
+
+    def test_the_list_of_open_files(self):
+        app = self.three()
+        typed("x")
+        os.mkdir(self.dir.name + "/d")
+        with open(self.dir.name + "/d/a.txt", "w") as f:
+            f.write("the other")
+        app._load(self.dir.name + "/d/a.txt")
+        key("ESCAPE")
+        pick(app, "File")
+        pick(app, "Open files: 4")
+        d = self.dir.name
+        self.assertEqual([item[0] for item in app.panel.items],
+                         ["a.txt  " + d, "b.txt", "c.txt*", "a.txt  " + d + "/d"])
+        self.assertEqual(app.panel.at, 3)
+        pick(app, "b.txt")
+        self.assertEqual((app.panel, app._title()), (None, "2/4 b.txt"))
+
+    def test_closing_files(self):
+        app = self.three()
+        key("TAB", ctrl=True)
+        key("W", ctrl=True)
+        self.assertEqual((self.names(), app._title()), (["b.txt", "c.txt"], "1/2 b.txt"))
+        typed("x")
+        key("W", ctrl=True)
+        self.assertEqual(app.panel.title, "Save b.txt?")
+        pick(app, "Cancel")
+        self.assertEqual(self.names(), ["b.txt", "c.txt"])
+        key("W", ctrl=True)
+        pick(app, "Save")
+        self.assertEqual((self.names(), self.content("b.txt")[:3], app._title()), (["c.txt"], "xb0", "c.txt"))
+        key("W", ctrl=True)
+        self.assertEqual((self.names(), app.buffer.lines), (["new file"], [""]))
+        key("TAB", ctrl=True)
+        self.assertEqual(app.message, "No other file open")
+
+    def test_leaving_asks_about_every_file(self):
+        app = self.three()
+        typed("x")
+        key("TAB", ctrl=True)
+        typed("y")
+        badge("CANCEL")
+        self.assertEqual(app.panel.title, "Save a.txt?")
+        pick(app, "Don't save")
+        self.assertEqual((app.panel.title, app.minimised), ("Save c.txt?", 0))
+        pick(app, "Cancel")
+        self.assertEqual((app.minimised, app.buffer.name()), (0, "c.txt"))
+        badge("CANCEL")
+        self.assertEqual(app.panel.title, "Save c.txt?")
+        pick(app, "Save")
+        self.assertEqual((app.panel.title, self.content("c.txt")[:3]), ("Save a.txt?", "xc0"))
+        pick(app, "Don't save")
+        self.assertEqual((app.minimised, app.buffer.name(), self.content("a.txt")[:2]), (1, "c.txt", "a0"))
+        self.assertTrue(app.opened[0].buffer.modified)  # still there on coming back
+
+    def test_two_texts_never_share_a_file(self):
+        app = self.three()
+        key("ESCAPE")
+        pick(app, "File")
+        pick(app, "Save as")
+        app.panel.text = self.dir.name + "/a.txt"
+        key("ENTER")
+        self.assertEqual((app.message, app.buffer.name(), self.content("a.txt")[:2]), ("That file is open", "c.txt", "a0"))
+
+    def test_the_monitor_with_several_files(self):
+        app = self.three()
+        app._switch_monitor()
+        settle(app)
+        for _ in range(4):
+            key("TAB", ctrl=True)
+            settle(app)
+            while app.monitor.pump():
+                pass
+            name = app.buffer.name()
+            row = "".join(chr(c) for c in Screen.made[-1].grid[0][::2])
+            first = "".join(chr(c) for c in Screen.made[-1].grid[1][::2])
+            self.assertIn("/3 " + name, row)
+            self.assertIn(name[0] + "0", first)
+        self.assertEqual(len(app.opened), 3)
+
+    def output(self, text):
+        """Run a program with the monitor on, and look at its output."""
+        app = self.app
+        app._edit(Buffer(text, self.dir.name + "/o.py"))
+        app._switch_monitor()
+        key("R", ctrl=True)
+        self.finish()
+        app.changed = True
+        settle(app)
+        return app.panel
+
+    def test_selecting_in_the_output(self):
+        app = self.app
+        page = self.output("print('one two')\nprint()\nprint('w' * 100)\nprint('end')")
+        self.drag((1, 4), (3, 5))
+        self.assertEqual(page.selected(), ["two", "", "wwwww"])
+        self.assertEqual(self.picked_out(), ["two ", " ", "wwwww"])
+        self.assertEqual(page.chosen(), "3 lines selected")
+        key("C", ctrl=True)
+        self.assertEqual((app.message, app.clip), ("3 lines copied", ["two", "", "wwwww"]))
+        self.drag((4, 3), (3, 78))  # back over a line that takes two rows
+        self.assertEqual(page.selected(), ["w" * 5])
+        fake.now[0] += 1000
+        self.pointing(1, 5)
+        fake.click()
+        self.assertEqual(page.selected(), [])
+        fake.click()
+        self.assertEqual((page.selected(), page.chosen()), (["two"], "3 characters selected"))
+        self.pointing(29, 5)
+        fake.click()  # the bottom line: first only lets the selection go
+        self.assertEqual((page.selected(), app.panel), ([], page))
+        key("C", ctrl=True)
+        self.assertEqual(app.message, "Nothing selected")
+
+    def test_the_selection_stays_on_its_text(self):
+        page = self.output("for i in range(60): print('line', i)")
+        self.drag((20, 0), (20, 7))
+        self.assertEqual(page.selected(), ["line 51"])
+        out = page.program.out
+        for more in (5, 400):  # the first scrolls it; the second drops it
+            for i in range(more):
+                out.write("more\n")
+            fake.now[0] += 300
+            settle(self.app)
+            self.assertEqual(page.selected(), ["line 51"] if more == 5 else [])
+        self.assertIsNone(page.chosen())
+        self.assertEqual(self.picked_out(), [])
+
+    def test_dragging_past_the_output(self):
+        page = self.output("for i in range(60): print('line', i)")
+        self.pointing(1, 0)
+        fake.hold(True)
+        fake.emit(fake.Mouse(0, -32, 1))
+        for _ in range(5):
+            fake.now[0] += 100
+            self.app.update(0)
+        fake.emit(fake.Mouse())
+        fake.hold(False)
+        self.assertGreater(page.up, 3)
+        got = page.selected()
+        self.assertEqual((got[-1], len(got)), ("", page.up + 1))
+        self.assertEqual(got[-2], "line 31")
+
+    def test_pasting_in_the_console(self):
+        app = self.app
+        app._edit(Buffer("class A:\n    def f():\n        return 6 * 7\n\n    f()\n", "/a.py"))
+        app.clip, app.clip_part = ["    def f():", "        return 6 * 7"], False
+        key("K", ctrl=True)
+        page = app.panel
+        key("V", ctrl=True)
+        self.assertEqual((page.typed, app.message), ("def f():\n    return 6 * 7", "2 lines pasted"))
+        self.assertFalse(app.program.running())
+        typed("\n\n")
+        self.finish()
+        app.clip, app.clip_part = ["f()"], True
+        typed("1 + ")
+        key("V", ctrl=True)
+        self.assertEqual(page.typed, "1 + f()")
+        typed("\n")
+        self.finish()
+        self.assertIn("43", [text for text, kind in app.program.out.lines])
+        app.clip = ["x" * 3000]
+        key("V", ctrl=True)
+        self.assertEqual((page.typed, app.message), ("", "Too long to paste"))
+
+    def test_pasting_an_answer(self):
+        app = self.app
+        page = self.output("print('<' + input() + '>')")
+        app.clip = ["a", "b"]
+        key("V", ctrl=True)
+        self.assertEqual(page.typed, "a b")
+        typed("\n")
+        while app.program.running():
+            time.sleep(0.005)
+            fake.now[0] += 5
+        self.assertIn("<a b>", [text for text, kind in app.program.out.lines])
+        key("V", ctrl=True)
+        self.assertEqual(app.message, "Can't paste here")
+
+    def test_from_the_output_to_another_file(self):
+        app = self.three()
+        page = self.output("print('answer')")
+        self.pointing(1, 2)
+        fake.click()
+        fake.click()
+        self.assertEqual(page.selected(), ["answer"])
+        key("C", ctrl=True)
+        key("TAB", ctrl=True)
+        self.assertEqual((app.panel, app.buffer.name()), (None, "a.txt"))
+        key("V", ctrl=True)
+        self.assertEqual(app.buffer.lines[0], "answera0")
 
     def test_escape_from_the_words_changes_nothing(self):
         app = self.app

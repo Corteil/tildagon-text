@@ -10,6 +10,7 @@ been tested on a computer so far.
 
 - Opens any text file that fits in the memory, on the badge or an SD card (worked out from tests on a computer: about 400 KB)
 - Python: colours, line numbers, and indents after a line ending in `:`
+- Several files open at once, as many as fit in the memory, and copying between them
 - `.txt` and `.md` wrap at whole words; other files scroll sideways
 - Saves beside the old file first, so a full card can't lose it. Asks before losing changes.
 
@@ -18,7 +19,7 @@ been tested on a computer so far.
 | Key | Does |
 |---|---|
 | Escape, or badge C | Menu: Run, Output, Console, Clear console, File, Edit, Settings, Monitor, Keys, Leave |
-| File, in the menu | Save, Save as, Open, New |
+| File, in the menu | Save, Save as, Open, New, Close, and the list of open files |
 | Edit, in the menu | Undo, Redo, Copy line, Cut line, Paste, Complete word, Find, Find next, Go to line |
 | Arrows | Move |
 | Shift + arrows | Select text |
@@ -44,7 +45,8 @@ been tested on a computer so far.
 | Ctrl + F | Find, from the cursor on, then from the top. Capitals don't matter |
 | Ctrl + G | Find the next one |
 | Ctrl + L | Go to a line |
-| Ctrl + S, O, N | Save, Open, New |
+| Ctrl + S, O, N, W | Save, Open, New, Close |
+| Ctrl + Tab, or logo + Tab | The next open file. With Shift: the one before |
 | Ctrl + Up / Down | Top / end of the file |
 | Badge F | Leave |
 
@@ -59,6 +61,9 @@ on a menu line to pick it, beside a menu to go back, or on the bottom line to do
 "Escape: menu"). Typing hides the pointer until the mouse moves. The badge's own screen has none.
 
 Drag to select text, past the top, bottom or side to scroll. Double click to select a word.
+
+Text on the output and console pages can be selected the same way, on the monitor, and copied with Ctrl + C.
+Ctrl + V in the console or at an `input()` pastes; nothing runs until Enter.
 
 With text selected, with the mouse or with Shift + arrows, typing or Paste replaces it, Backspace or Delete
 removes it, Copy and Cut take just that, and Tab or Shift + Tab moves its lines in or out. An arrow key or a

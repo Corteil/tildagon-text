@@ -1,4 +1,5 @@
 """The pages that show what a program prints, over the whole screen: its output, and a console."""
+from .editor import picked_part, word_at
 from .runner import PLAIN, scan, unfinished
 
 INDENT = 4
@@ -15,6 +16,9 @@ class OutputPage:
         self.up = 0                  # rows scrolled back from the end
         self.cols = self.page = 20
         self.seen = program.out.count
+        self.places = []             # of each row shown: (line, the column it starts at, the line's length)
+        self.anchor = self.end = None  # (line, column) the selection goes between. Lines are
+        # counted from the start of the output, so more of it doesn't move the selection
 
     def title(self):
         name = self.program.path.rsplit("/", 1)[-1]
@@ -34,7 +38,9 @@ class OutputPage:
         if name in ("TRIANGLE", "CROSS") or name in ("UP", "DOWN") and not self._takes_arrows():
             by = 1 if name in ("UP", "DOWN") else max(1, self.page - 1)
             self.scroll(by if name in ("UP", "TRIANGLE") else -by)
-        elif p.asking:
+            return
+        self.anchor = None
+        if p.asking:
             self.up = 0
             if name == "ENTER":
                 text = self.typed
@@ -57,6 +63,69 @@ class OutputPage:
         if name == "ENTER" and self.program.line:
             self.jump()
 
+    # ---- the selection ---------------------------------------------------
+
+    def selection(self):
+        """((line, column), (line, column)), the first place first, or None. Only what is still
+        kept: a program that prints a lot pushes it out."""
+        if self.anchor is None or self.anchor == self.end:
+            return None
+        first, last = min(self.anchor, self.end), max(self.anchor, self.end)
+        kept = (self.program.out.kept[0], 0)
+        return (max(first, kept), last) if last > kept else None
+
+    def _place(self, row, col):
+        line, start, length = self.places[max(0, min(row, len(self.places) - 1))]
+        if row >= len(self.places):
+            return line, length
+        return line, min(start + max(0, col), length)
+
+    def click(self, row, col, word=False):
+        """The button went down there. word: select what is there. False if it isn't a word."""
+        at = self.anchor = self.end = self._place(row, col)
+        if word:
+            first, lines = self._everything()[:2]
+            found = word_at(lines[at[0] - first][0], at[1]) if 0 <= at[0] - first < len(lines) else None
+            if not found:
+                return False
+            self.anchor, self.end = (at[0], found[0]), (at[0], found[1])
+        return True
+
+    def drag(self, start, row, col, rows):
+        """Select from start to there; above or below the page, scroll a row first."""
+        if not 0 <= row < rows:
+            self.scroll(1 if row < 0 else -1)
+            self.rows(self.cols, rows)
+        self.anchor, self.end = start, self._place(row, col)
+
+    def selected(self):
+        """The selected text as a list of lines; [] if there is none."""
+        found = self.selection()
+        if not found:
+            return []
+        first, lines = self._everything()[:2]
+        (a, col), (b, end) = found
+        out = []
+        for n in range(max(a, first), min(b, first + len(lines) - 1) + 1):
+            text = lines[n - first][0]
+            out.append(text[col if n == a else 0:end if n == b else len(text)])
+        return out
+
+    def chosen(self):
+        """What is selected, in words, or None."""
+        found = self.selection()
+        if not found:
+            return None
+        (a, col), (b, end) = found
+        n, kind = (end - col, "character") if a == b else (b - a + (1 if end else 0), "line")
+        return "%d %s%s selected" % (n, kind, "" if n == 1 else "s")
+
+    def marks(self):
+        """For each row shown, the columns selected in it, or None."""
+        found = self.selection()
+        return [found and picked_part(found, line, start, min(start + self.cols, length), length, self.cols)
+                for line, start, length in self.places]
+
     # ---- typing ----------------------------------------------------------
 
     def _type(self, text):
@@ -66,6 +135,22 @@ class OutputPage:
         if len(self.typed) + len(text) <= MOST_TYPED:
             self.typed = self.typed[:self.at] + text + self.typed[self.at:]
             self.at += len(text)
+
+    def paste(self, lines):
+        """Put copied lines in what is being typed. Returns what went wrong, or None. They wait
+        for Enter: nothing runs by itself."""
+        asking = self.program.asking
+        if not asking and self.program.running() or not asking and not self._takes_arrows():
+            return "Can't paste here"
+        lines = [line.replace("\t", " " * INDENT) for line in lines]
+        if not asking and not self.typed:  # lines from inside a block: back to the edge
+            indents = [len(line) - len(line.lstrip()) for line in lines if line.strip()]
+            lines = [line[min(indents):] for line in lines] if indents else lines
+        text = (" " if asking else "\n").join(lines)  # input() takes one line
+        if len(self.typed) + len(text) > MOST_TYPED:
+            return "Too long to paste"
+        self.anchor, self.up = None, 0
+        self._insert(text)
 
     def _line(self):
         """The part of the cursor's line before the cursor."""
@@ -115,29 +200,37 @@ class OutputPage:
     def _count(self, text):
         return max(1, -(-len(text) // self.cols))
 
+    def _everything(self):
+        """(the first line's number, the lines with what is being typed, how many come before
+        that, the cursor in them or None)"""
+        first, lines = self.program.out.kept
+        lines = lines[:]
+        entry, at = self._entry(lines)
+        before = len(lines)
+        lines += [(text, PLAIN) for text in entry]
+        return first, lines, before, (before + at[0], at[1]) if at else None
+
     def rows(self, cols, rows):
         """([(text, kind)], cursor or None) for a screen of cols x rows."""
         self.cols, self.page = cols, rows
-        out = self.program.out
-        count, lines = out.count, out.lines[:]
-        entry, at = self._entry(lines)
+        count = self.program.out.count
+        first, lines, before, at = self._everything()
         if self.up:  # keep the same text in view as more is printed
-            new = min(count - self.seen, len(lines))
-            self.up += sum(self._count(text) for text, _ in lines[len(lines) - new:]) if new > 0 else 0
+            new = min(count - self.seen, before)
+            self.up += sum(self._count(text) for text, _ in lines[before - new:before]) if new > 0 else 0
         self.seen = count
-        if at:
-            if at[1] == len(entry[at[0]]):
-                entry[at[0]] += " "  # room for the cursor
-            lines += [(text, PLAIN) for text in entry]
-            at = len(lines) - len(entry) + at[0], at[1]
-        need, got = self.up + rows, []  # rows from the end, last first
+        need, got, places = self.up + rows, [], []  # rows from the end, last first
         cursor = None
         for i in range(len(lines) - 1, -1, -1):
             text, kind = lines[i]
+            length = len(text)
+            if at and i == at[0] and at[1] == length:
+                text += " "  # room for the cursor
             for n in range(self._count(text) - 1, -1, -1):
                 if at and i == at[0] and n == at[1] // cols:
                     cursor = len(got)
                 got.append((text[n * cols:(n + 1) * cols], kind))
+                places.append((first + i, n * cols, length))
             if len(got) >= need and (not at or i <= at[0]):
                 break
         self.up = max(0, min(self.up, len(got) - rows))
@@ -146,6 +239,8 @@ class OutputPage:
             up = max(0, cursor - rows + 1)  # a long entry: show the cursor's part
         shown = got[up:up + rows]
         shown.reverse()
+        self.places = places[up:up + rows]
+        self.places.reverse()
         if cursor is not None and 0 <= cursor - up < len(shown):
             return shown, (len(shown) - 1 - (cursor - up), at[1] % cols)
         return shown or [("", PLAIN)], None

@@ -39,6 +39,9 @@
    - Tab: how long it takes in a long file, and with an object from the last run.
    - Big files, from an SD card: 100, 200, 400 KB. How long they take to open and save, how Enter feels in them, and
      the message when one doesn't fit. Text takes about 1.8 times its size in the memory (worked out, not measured).
+   - Several files: Ctrl + Tab and logo + Tab, how long going to another file takes with the monitor on, how many
+     ordinary files fit, and what is said when one doesn't.
+   - Selecting on the output page while a program prints, copying to a file, and pasting into the console.
    - `sys.exit()` as an app starts: the editor stays and shows it.
    - The shape keys and the logo key (held, with the arrows), with the driver from pull request 5. Do three keys
      together arrive, as in logo + Shift + Up? Fn with Space, Escape or a shape must only change the lights.
