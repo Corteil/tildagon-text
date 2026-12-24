@@ -10,6 +10,8 @@ from .textmode import COLS, FULL, MONO, ROWS, TextMode
 
 INK, BAR, DIM, PICKED = 0x0F, 0x1F, 0x08, 0x70
 KINDS = (0x0F, 0x06, 0x0A, 0x08, 0x0B)  # plain, keyword, string, comment, number
+POINTER, ON_PICKED = 0x70, 0x0F         # the mouse pointer: a block, dark on a picked line
+CELL_W, CELL_H = 8, 16                  # pixels
 TEXT_ROWS = ROWS - 2                    # between the bars at the top and bottom
 
 
@@ -83,6 +85,27 @@ class Monitor:
         self.want = [None] * ROWS
         self.at = None
         self.moved = True
+        self.pointer = None  # (row, column) to show the mouse pointer at
+        self.pointed = None  # where it is on the screen: over the text, and not in `have`
+        self.box = None      # the menu shown: (row, column, width, lines), from its first line
+
+    def _point(self):
+        """Put the pointer where it should be: two characters to send, whatever the text."""
+        if self.pointer == self.pointed:
+            return
+        self._lift()
+        if self.pointer:
+            row, col = self.pointer
+            char, colour = self.have[row][col * 2:col * 2 + 2]
+            self.screen.cells(col, row, bytes((char, ON_PICKED if colour >> 4 == POINTER >> 4 else POINTER)))
+            self.pointed = self.pointer
+
+    def _lift(self):
+        """Take the pointer off the screen: show what is under it."""
+        if self.pointed:
+            row, col = self.pointed
+            self.screen.cells(col, row, self.have[row][col * 2:col * 2 + 2])
+            self.pointed = None
 
     def style(self, style):
         self.screen.style(style, False, MONO)
@@ -111,6 +134,7 @@ class Monitor:
         if best is None:
             return
         _, top, by = best
+        self._lift()  # or it would move with the text
         self.screen.scroll(by, top, last, INK)
         blank = bytearray(bytes((32, INK)) * COLS)
         for rows_ in (self.have, self.drawn):
@@ -123,6 +147,7 @@ class Monitor:
     def pump(self, ms=30):
         """Send changes for up to about ms, the cursor's row first. True if more is left."""
         start = time.ticks_ms()
+        self._point()
         order = range(ROWS)
         if self.at:
             order = [self.at[0]] + [i for i in order if i != self.at[0]]
@@ -140,8 +165,11 @@ class Monitor:
                 while new[b - 2] == old[b - 2] and new[b - 1] == old[b - 1]:
                     b -= 2
                 self.screen.cells(a // 2, i, new[a:b])
+                if self.pointed and self.pointed[0] == i and a <= self.pointed[1] * 2 < b:
+                    self.pointed = None  # written over
                 self.have[i] = new
             self.drawn[i] = want
+        self._point()
         if self.moved:
             row, col = self.at or (0, 0)
             self.screen.cursor(col, row, self.at is not None)
@@ -153,7 +181,8 @@ class Monitor:
 
 
 def layout(buffer, view, gutter, title, status, panel=None):
-    """The 30 rows for the editor, and the cursor. panel: (title, lines, picked, cursor)."""
+    """The 30 rows for the editor, the cursor, and where the panel's lines are: (row, column,
+    width, how many). panel: (title, lines, picked, cursor)."""
     shown, cursor = view.shown()
     rows = [bar(title)]
     for n in range(TEXT_ROWS):
@@ -175,12 +204,14 @@ def layout(buffer, view, gutter, title, status, panel=None):
         rows.append(("text", number, pieces, gutter))
     rows.append(bar(status))
     cursor = (cursor[0] + 1, cursor[1] + gutter) if cursor else None
+    box = None
     if panel:
         head, lines, picked, typed = panel
         wide = min(COLS - 4, max([len(head)] + [len(line) for line in lines]) + 4)
         wide = max(wide, 30)
         left, top = (COLS - wide) // 2, max(2, (ROWS - len(lines) - 2) // 2)
         cursor = None
+        box = (top + 2, left, wide, len(lines))
         for n, text in enumerate([head, ""] + list(lines)):
             text = "  " + text[:wide - 4]
             text += " " * (wide - len(text))
@@ -188,4 +219,4 @@ def layout(buffer, view, gutter, title, status, panel=None):
             rows[top + n] = ("box", rows[top + n], left, text, colour)
         if typed is not None:
             cursor = (top + 2, left + 2 + min(typed, wide - 5))
-    return rows, cursor
+    return rows, cursor, box

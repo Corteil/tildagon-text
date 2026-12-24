@@ -8,6 +8,10 @@ import time
 
 import app
 from events.input import BUTTON_TYPES, ButtonDownEvent, ButtonUpEvent
+try:
+    from events.mouse import MouseEvent
+except ImportError:  # the badge's own firmware
+    MouseEvent = None
 from system.eventbus import eventbus
 from system.scheduler.events import (RequestForegroundPopEvent, RequestForegroundPushEvent,
                                      RequestStopAppEvent)
@@ -27,6 +31,7 @@ PAUSE_MS = 300  # with a monitor, the badge's own screen waits for a pause in th
 REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "DELETE", "TRIANGLE", "CROSS")
 PAGES = {"PAGEUP": "TRIANGLE", "PAGEDOWN": "CROSS"}  # a USB keyboard has keys for them
 WHEEL_LINES = 3
+MOUSE_STEPS = 2  # of the mouse to a pixel of the monitor: across it in 1280
 REPEAT_AFTER, REPEAT_EVERY = 450, 70
 PANEL_ROWS, PANEL_COLS = 8, 21
 OUTPUT_MS = 200  # a printing program is shown this often
@@ -144,10 +149,13 @@ class TildaTextApp(app.App):
         self.entered = []       # what was typed in it, for Up
         self.shown = None       # what of its output is on the screen
         self.shown_at = 0
+        self.mouse_x = self.mouse_y = None  # the pointer, in half pixels; None until a mouse moves
         self.pressed = {}       # badge button: when it last came, while it is held
         self._edit(Buffer())
         eventbus.on(ButtonDownEvent, self._down, self)
         eventbus.on(ButtonUpEvent, self._up, self)
+        if MouseEvent:
+            eventbus.on(MouseEvent, self._mouse_moved, self)
         eventbus.on(RequestForegroundPopEvent, self._popped, self)
         eventbus.on(RequestForegroundPushEvent, self._pushed, self)
         eventbus.on(RequestStopAppEvent, self._app_stopped, self)
@@ -691,6 +699,8 @@ class TildaTextApp(app.App):
         if button.find_parent_in_group("Keyboard") is None:
             self._badge_button(button)
             return
+        if self.monitor:
+            self.monitor.pointer = None  # out of the way of the typing, until the mouse moves
         name = PAGES.get(button.name, button.name)
         if name == "SHIFT":  # sent just before the key it goes with
             self.shift = True
@@ -719,12 +729,56 @@ class TildaTextApp(app.App):
             self.held = (name, shift, ctrl)
             self.repeat_at = time.ticks_add(time.ticks_ms(), REPEAT_AFTER)
 
+    def _mouse_moved(self, event):
+        """The pointer, only on the monitor."""
+        if not self.monitor or not (event.dx or event.dy):
+            return
+        from .monitor import CELL_H, CELL_W, COLS, ROWS
+        wide, high = COLS * CELL_W * MOUSE_STEPS, ROWS * CELL_H * MOUSE_STEPS
+        if self.mouse_x is None:
+            self.mouse_x, self.mouse_y = wide // 2, high // 2
+        self.mouse_x = max(0, min(wide - 1, self.mouse_x + event.dx))
+        self.mouse_y = max(0, min(high - 1, self.mouse_y + event.dy))
+        self._show_pointer()
+
+    def _show_pointer(self):
+        from .monitor import CELL_H, CELL_W
+        self.monitor.pointer = (self.mouse_y // (CELL_H * MOUSE_STEPS), self.mouse_x // (CELL_W * MOUSE_STEPS))
+
+    def _click(self):
+        """The left button, at the pointer."""
+        from .monitor import ROWS
+        self._show_pointer()
+        row, col = self.monitor.pointer
+        page = self.panel
+        if row == ROWS - 1 and (not page or page.full):  # the bottom line says what a key does: do that
+            if not page or "Escape" in page.status():
+                self._do_key("ESCAPE")
+            elif page.status().startswith("Enter"):
+                self._do_key("ENTER")
+        elif not page:
+            if 0 < row < ROWS - 1:
+                self.taking = None
+                self.view.click(row - 1, col - self.gutter)
+                self.changed = True
+        elif isinstance(page, Menu) and self.monitor.box and not self.changed:  # the menu on the screen
+            top, left, wide, lines = self.monitor.box
+            if left <= col < left + wide and top - 2 <= row < top + lines:
+                if row >= top:
+                    page.at = page.top + row - top
+                    self._do_key("ENTER")
+            else:  # beside the menu
+                self._do_key("ESCAPE")
+
     def _mouse(self, button):
-        """The wheel moves the cursor; a click picks in a menu; the right button is Escape."""
+        """The wheel moves the cursor; a click picks in a menu, or with the pointer what it
+        is on; the right button is Escape."""
         if BUTTON_TYPES["CANCEL"] in button:
             self._do_key("ESCAPE")
         elif BUTTON_TYPES["CONFIRM"] in button:
-            if self.panel:
+            if self.monitor and self.mouse_x is not None:
+                self._click()
+            elif self.panel:
                 self._do_key("ENTER")
         else:
             for name in ("UP", "DOWN"):
@@ -914,6 +968,7 @@ class TildaTextApp(app.App):
 
     def _show_monitor(self):
         from .monitor import COLS, TEXT_ROWS, bar, layout
+        self.monitor.box = None
         if self.panel and self.panel.full:
             rows, cursor = self.panel.rows(COLS, TEXT_ROWS)
             rows = [("text", "", ((0, text, kind),), 0) for text, kind in rows]
@@ -930,7 +985,7 @@ class TildaTextApp(app.App):
                 lines, picked, typed = self.panel.shown(20)
             panel = (self.panel.title, lines, picked, typed)
         title = " %s   %s" % (self._title(), self.buffer.path or "not saved yet")
-        rows, cursor = layout(self.buffer, self.view, self.gutter, title,
+        rows, cursor, self.monitor.box = layout(self.buffer, self.view, self.gutter, title,
                               " %s   Escape: menu" % self._status(), panel)
         self.monitor.show(rows, cursor)
 

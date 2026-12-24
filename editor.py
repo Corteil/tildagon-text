@@ -389,6 +389,22 @@ class View:
         elif x >= self.left + self.cols:
             self.left = x - self.cols + 1 + self.cols // 4
 
+    def click(self, row, col):
+        """The cursor to a place on the screen, or the nearest there is in the text."""
+        b = self.buffer
+        shown = self.shown()[0]
+        self.want = None
+        if row >= len(shown):
+            b.last()
+            return
+        line, start, _ = shown[row]
+        end = len(b.lines[line])
+        for s in self.starts(b.lines[line]):
+            if s > start:
+                end = s - 1  # the row's last place: the next belongs to the row below
+                break
+        b.row, b.col = line, min(start + max(0, col), end)
+
     def shown(self):
         """[(line, start, end)] for the rows on the screen, fewer at the end of the text,
         and the cursor's (row, column) there."""

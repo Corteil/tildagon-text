@@ -167,9 +167,21 @@ class Screen:
         return self.grid[row][::2].decode().rstrip()
 
 
+class Mouse(Event):
+    def __init__(self, dx=0, dy=0):
+        self.dx, self.dy, self.wheel, self.buttons, self.button = dx, dy, 0, 0, None
+
+
+def click(name="CLICK", parent="CONFIRM"):
+    b = Button(name, "Mouse", TYPES[parent])
+    emit(Down(b))
+    emit(Up(b))
+
+
 module("app", App=App)
 module("events")
 module("events.input", BUTTON_TYPES=TYPES, ButtonDownEvent=Down, ButtonUpEvent=Up)
+module("events.mouse", MouseEvent=Mouse)
 module("system")
 module("system.eventbus", eventbus=types.SimpleNamespace(
     emit=emit, on=lambda kind, handler, app: handlers.__setitem__(kind, handler)))

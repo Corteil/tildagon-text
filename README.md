@@ -53,6 +53,10 @@ Tab, Ctrl, the logo and the shape keys need a newer keyboard driver than the sto
 A USB keyboard's Home, End, Page Up, Page Down and Delete work too, with firmware and an app that send them as
 keys. With a mouse, the wheel moves the cursor, a click picks a menu line and the right button is Escape.
 
+On the monitor the mouse also has a pointer, a highlighted character. Click in the text to put the cursor there,
+on a menu line to pick it, beside a menu to go back, or on the bottom line to do what it says (as in
+"Escape: menu"). Typing hides the pointer until the mouse moves. The badge's own screen has none.
+
 ## Running a file
 
 **Run** in the menu, or Ctrl + R, saves the file and runs it. The output page shows what it prints;

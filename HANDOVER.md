@@ -42,6 +42,8 @@
    - The menu and its File and Edit pages with the badge's buttons alone.
    - A USB keyboard and mouse, with the `usbhost` firmware and its USB keyboard app: Home, End, Page Up and Down,
      Delete, £ in the UK layout, the raspberry key as the logo key, the wheel, both mouse buttons.
+   - The mouse pointer on the monitor: its speed (`MOUSE_STEPS` in `app.py`), how smoothly it follows, and whether
+     it shows well in each colour style. Clicks in the text, menus, the output page and the bottom line.
 
 ## MicroPython for Linux
 

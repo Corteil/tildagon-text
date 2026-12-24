@@ -11,7 +11,7 @@ import fake_badge as fake  # noqa: E402
 from fake_badge import Ctx, Screen, badge, key, typed  # noqa: E402
 from tildatext import monitor  # noqa: E402
 from tildatext.editor import Buffer  # noqa: E402
-from tildatext.app import TildaTextApp  # noqa: E402
+from tildatext.app import Menu, TildaTextApp  # noqa: E402
 
 
 def screen_words(app):
@@ -742,6 +742,152 @@ __app_export__ = Mine
         self.assertEqual((app.buffer.row, app.held[0]), (0, "TRIANGLE"))
         fake.emit(fake.Up(fake.Button("PAGEUP", "Keyboard")))
         self.assertIsNone(app.held)
+
+    def pointing(self, row, col):
+        """Move the mouse to a character of the monitor."""
+        app = self.app
+        fake.emit(fake.Mouse(-5000, -5000))
+        fake.emit(fake.Mouse(col * 16 + 5, row * 32 + 5))
+        settle(app)
+        self.assertEqual(app.monitor.pointed, (row, col))
+
+    def seen(self):
+        """The cells on the monitor that aren't the text, its bars and its menus."""
+        app, screen = self.app, Screen.made[-1]
+        while app.monitor.pump():
+            pass
+        found = []
+        for i in range(30):
+            want = monitor.build(app.monitor.want[i])
+            found += [(i, c) for c in range(80) if screen.grid[i][c * 2:c * 2 + 2] != want[c * 2:c * 2 + 2]]
+            self.assertEqual(screen.grid[i][::2], want[::2])  # only the colour differs
+        return found
+
+    def test_no_pointer_on_the_badge(self):
+        app = self.app
+        fake.emit(fake.Mouse(50, 50))
+        settle(app)
+        self.assertIsNone(app.mouse_x)
+        app._edit(Buffer("abc\n" * 40))
+        fake.click()
+        self.assertEqual((app.buffer.row, app.panel), (0, None))
+
+    def test_pointer_on_the_monitor(self):
+        app = self.app
+        app._edit(Buffer("".join("line %d of it\n" % n for n in range(200))))
+        app._switch_monitor()
+        settle(app)
+        self.assertEqual(self.seen(), [])
+        screen = Screen.made[-1]
+        self.pointing(5, 10)
+        self.assertEqual(self.seen(), [(5, 10)])
+        before = screen.sent
+        fake.emit(fake.Mouse(16, 0))
+        settle(app)
+        self.assertEqual((self.seen(), screen.sent - before), ([(5, 11)], 4))
+        for dx, dy, at in ((-9999, -9999, (0, 0)), (9999, 9999, (29, 79))):
+            fake.emit(fake.Mouse(dx, dy))
+            settle(app)
+            self.assertEqual(self.seen(), [at])
+        self.pointing(12, 6)
+        rnd = random.Random(2)
+        for n in range(300):  # the text scrolls and changes under it
+            app._do_key(rnd.choice(("DOWN", "DOWN", "UP", "CROSS", "TRIANGLE", "x", "ENTER", "BACKSPACE")))
+            settle(app)
+            fake.emit(fake.Mouse(rnd.randrange(-40, 41), rnd.randrange(-40, 41)))
+            settle(app)
+            self.assertEqual(self.seen(), [app.monitor.pointer])
+        key("X")
+        settle(app)
+        self.assertEqual(self.seen(), [])  # typing hides it
+        fake.emit(fake.Mouse(1, 0))
+        settle(app)
+        self.assertEqual(len(self.seen()), 1)
+        self.assertNotEqual(screen.moves, 0)
+
+    def test_click_in_the_text(self):
+        app = self.app
+        app._edit(Buffer("one two\nthree\n\nx", "/a.py"))
+        app._switch_monitor()
+        settle(app)
+        b, g = app.buffer, app.gutter
+        for row, col, want in ((1, g + 4, (0, 4)), (2, g + 30, (1, 5)), (2, 0, (1, 0)), (3, g + 9, (2, 0)),
+                               (20, 40, (3, 1))):
+            self.pointing(row, col)
+            fake.click()
+            self.assertEqual((b.row, b.col), want)
+            settle(app)
+        self.pointing(0, 5)
+        fake.click()  # the title: nothing
+        self.assertEqual((b.row, app.panel), (3, None))
+        self.pointing(29, 5)
+        fake.click()
+        self.assertIsNotNone(app.panel)  # "Escape: menu"
+
+    def test_click_in_wrapped_and_long_lines(self):
+        app = self.app
+        app._edit(Buffer("word " * 40, "/a.txt"))
+        app._switch_monitor()
+        settle(app)
+        for row in (1, 2, 3):
+            for col in (0, 30, 79):
+                self.pointing(row, col)
+                fake.click()
+                settle(app)
+                at = Screen.made[-1].at
+                self.assertEqual(at[0], row)
+                self.assertTrue(at[1] == col or at[1] < col and col == 79 or row == 3, (at, row, col))
+        app._edit(Buffer("y" * 300, "/a.py"))
+        settle(app)
+        key("END")
+        settle(app)
+        left = app.view.left
+        self.pointing(1, app.gutter + 3)
+        fake.click()
+        self.assertEqual(app.buffer.col, left + 3)
+
+    def test_click_in_a_menu(self):
+        app = self.app
+        app._edit(Buffer("abc"))
+        app._switch_monitor()
+        got = []
+        menu = Menu("Pick", [("item %d" % n, lambda n=n: got.append(n)) for n in range(30)], None, 25)
+        app.panel = menu
+        app.changed = True
+        settle(app)
+        top, left, wide, lines = app.monitor.box
+        self.assertEqual(lines, 20)
+        self.pointing(top + 3, left + 4)
+        self.assertIn("item %d" % (menu.top + 3), Screen.made[-1].text(top + 3))
+        first = menu.top + 3
+        fake.click()
+        self.assertEqual(got, [first])
+        fake.click()  # before the screen shows what the first did
+        self.assertEqual(got, [first])
+        settle(app)
+        self.assertEqual(self.seen(), [(top + 3, left + 4)])  # on the picked line too
+        self.pointing(top - 2, left + 4)
+        fake.click()  # its title
+        self.assertIs(app.panel, menu)
+        self.pointing(top, left - 2)
+        fake.click()
+        self.assertIsNone(app.panel)
+
+    def test_clicks_on_the_output(self):
+        app = self.app
+        app._edit(Buffer("x = 1\n1 / 0\n", self.dir.name + "/e.py"))
+        app._switch_monitor()
+        key("R", ctrl=True)
+        self.finish()
+        self.assertEqual(app.program.state, "error")
+        app.changed = True
+        settle(app)
+        self.pointing(10, 10)
+        fake.click()
+        self.assertTrue(app.panel.full)
+        self.pointing(29, 3)  # "Enter: line 2"
+        fake.click()
+        self.assertEqual((app.panel, app.buffer.row), (None, 1))
 
     def test_mouse(self):
         app = self.app
