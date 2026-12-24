@@ -3,12 +3,14 @@ import os
 import random
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_badge as fake  # noqa: E402
 from fake_badge import Ctx, Screen, badge, key, typed  # noqa: E402
 from tildatext import monitor  # noqa: E402
+from tildatext.editor import Buffer  # noqa: E402
 from tildatext.app import TildaTextApp  # noqa: E402
 
 
@@ -146,6 +148,181 @@ class AppTest(unittest.TestCase):
                 settle(app)
                 screen_words(app)
             app._switch_monitor()
+
+    # ---- running ---------------------------------------------------------
+
+    def finish(self):
+        """Let the program's thread get to its end or to input(). The clock here only moves
+        when told to."""
+        p = self.app.program
+        for n in range(400):
+            if not p or not p.running() or p.asking:
+                break
+            time.sleep(0.005)
+            fake.now[0] += 5
+        fake.now[0] += 300
+        self.app.update(0)
+
+    def write_and_run(self, text, name="p.py"):
+        app = self.app
+        app._edit(Buffer(text))
+        app.buffer.modified = True
+        key("R", ctrl=True)
+        typed(name + "\n")
+        self.finish()
+
+    def test_run_saves_first_and_shows_the_output(self):
+        app = self.app
+        self.write_and_run("print('hello')\nprint(6 * 7)")
+        self.assertEqual(self.content("p.py"), "print('hello')\nprint(6 * 7)")
+        words = screen_words(app)
+        for word in ("p.py finished", "hello", "42", "Escape: back"):
+            self.assertIn(word, words)
+        key("ESCAPE")
+        self.assertIsNone(app.panel)
+        key("ESCAPE")
+        pick(app, "Output")
+        self.assertIn("42", screen_words(app))
+
+    def test_enter_goes_to_the_line_of_an_error(self):
+        app = self.app
+        self.write_and_run("x = 0\nif True:\n    print(1 / x)\n")
+        self.assertIn("Enter: line 3", screen_words(app))
+        key("ENTER")
+        self.assertEqual((app.panel, app.buffer.row, app.buffer.col), (None, 2, 4))
+
+    def test_error_in_a_file_no_longer_open(self):
+        app = self.app
+        self.write_and_run("1 / 0")
+        key("ESCAPE")
+        app._edit(Buffer("other"))
+        app.show_output()
+        key("ENTER")
+        self.assertEqual((app.message, app.buffer.lines), ("Open that file first", ["other"]))
+
+    def test_input_and_scrolling(self):
+        app = self.app
+        self.write_and_run("n = int(input('How many? '))\nfor i in range(n): print('row', i)")
+        typed("450")
+        key("BACKSPACE")
+        settle(app)
+        self.assertIn("How many? 45 ", screen_words(app))
+        key("ENTER")
+        app.program.asking = False
+        self.finish()
+        self.assertIn("row 44", screen_words(app))
+        for n in range(20):
+            key("TRIANGLE")
+        words = screen_words(app)
+        self.assertIn("How many? 45", words)
+        self.assertNotIn("row 44", words)
+        key("CROSS")
+        self.assertIn("row 8", screen_words(app))
+
+    def test_stopping(self):
+        app = self.app
+        self.write_and_run("input('wait')")
+        self.assertTrue(app.program.running())
+        app.show_output()
+        key("R", ctrl=True)
+        self.assertEqual(app.message, "Still running")
+        key("ESCAPE")
+        app.program.asking = False
+        self.finish()
+        self.assertEqual(app.program.state, "stopped")
+        self.assertIsNotNone(app.panel)
+        key("ESCAPE")
+        self.assertIsNone(app.panel)
+
+    def test_a_program_that_cannot_be_stopped(self):
+        app, flag = self.app, self.dir.name + "/flag"
+        app._edit(Buffer("import os\nwhile not os.path.exists(%r): pass" % flag))
+        key("R", ctrl=True)
+        typed("p.py\n")
+        key("ESCAPE")
+        self.assertIn("Stopping..", screen_words(app))
+        key("ESCAPE")
+        self.assertEqual((app.panel, app.message), (None, "Still running"))
+        typed("x")  # the editor still works
+        self.assertEqual(app.buffer.lines[0], "ximport os")
+        open(flag, "w").close()
+        self.finish()
+        self.assertFalse(app.program.running())
+
+    def test_only_python_runs(self):
+        self.write_and_run("hello", "a.txt")
+        self.assertEqual((self.app.message, self.app.program), ("Only .py files run", None))
+
+    def test_a_held_button_does_not_go_on_to_the_next_page(self):
+        app = self.app
+        self.write_and_run("1 / 0")
+        key("ESCAPE")
+        app.program = None
+        app._menu()
+        down = lambda: fake.emit(fake.Down(fake.Button("C", "Frontboard", fake.TYPES["CONFIRM"])))
+        down()
+        self.finish()
+        self.assertTrue(app.panel.full)
+        for n in range(8):  # the badge repeats it
+            fake.now[0] += 200
+            down()
+        self.assertTrue(app.panel.full)
+        fake.emit(fake.Up(fake.Button("C", "Frontboard", fake.TYPES["CONFIRM"])))
+        down()
+        self.assertEqual((app.panel, app.buffer.row), (None, 0))
+
+    def test_output_on_the_monitor(self):
+        app = self.app
+        app._switch_monitor()
+        self.write_and_run("for i in range(100): print('line', i, 'x' * 100 if i == 98 else '')\n1/0")
+        self.check(app)
+        words = [Screen.made[-1].text(i) for i in range(30)]
+        self.assertEqual(words[0], " p.py error")
+        self.assertTrue(words[28].startswith("ZeroDivisionError"), words)
+        self.assertEqual(words[29], " Enter: line 2")
+        self.assertIn("p.py error", screen_words(app))
+        key("ESCAPE")
+        settle(app)
+        self.check(app)
+
+    APP = """import app
+print('loading')
+class Mine(app.App):
+    def draw(self, ctx):
+        1 / 0
+__app_export__ = Mine
+"""
+
+    def test_a_badge_app_that_crashes(self):
+        app = self.app
+        app._switch_monitor()
+        self.write_and_run(self.APP)
+        mine = fake.started[-1]
+        self.assertFalse(Screen.made[-1].open)  # the app's picture goes there
+        with self.assertRaises(ZeroDivisionError):  # the badge must see it too
+            mine.draw(None)
+        fake.emit(fake.Stop(mine))  # as the badge does
+        self.assertTrue(Screen.made[-1].open)
+        self.assertEqual((app.program.state, app.program.line), ("error", 5))
+        key("ENTER")
+        self.assertEqual(app.buffer.row, 4)
+
+    def test_leaving_a_badge_app_stops_it(self):
+        app = self.app
+        self.write_and_run(self.APP.replace("print('loading')", ""))
+        mine = fake.started[-1]
+        mine.minimise()
+        self.assertEqual((app.program.state, app.program.app, app.panel, app.message),
+                         ("finished", None, None, "App closed"))
+        key("R", ctrl=True)
+        self.assertIsNot(fake.started[-1], mine)
+
+    def test_a_badge_app_that_does_not_start(self):
+        app = self.app
+        before = len(fake.started)
+        self.write_and_run("import app\n1 / 0\n__app_export__ = 1")
+        self.assertEqual((len(fake.started), app.program.line, app.program.state), (before, 2, "error"))
+        self.assertIn("Enter: line 2", screen_words(app))
 
     # ---- the monitor -----------------------------------------------------
 

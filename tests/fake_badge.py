@@ -9,6 +9,7 @@ now = [0]  # the badge's clock, in ms: tests move it on
 time.ticks_ms = lambda: now[0]
 time.ticks_add = lambda a, b: a + b
 time.ticks_diff = lambda a, b: a - b
+time.sleep_ms = lambda ms: time.sleep(ms / 1000)
 store = {}
 handlers = {}
 
@@ -59,9 +60,28 @@ class Push(Event):
     pass
 
 
+class Start(Event):
+    def __init__(self, app, foreground=False):
+        self.app, self.foreground, self.button = app, foreground, None
+
+
+class Stop(Event):
+    def __init__(self, app):
+        super().__init__(app=app)
+
+
 class App:
     def __init__(self):
         self.minimised = 0
+
+    def draw(self, ctx):
+        pass
+
+    async def run(self, render_update):
+        pass
+
+    async def background_task(self):
+        pass
 
     def minimise(self):
         self.minimised += 1
@@ -71,7 +91,12 @@ class App:
         pass
 
 
+started = []
+
+
 def emit(event):
+    if isinstance(event, Start):
+        started.append(event.app)
     for kind, handler in list(handlers.items()):
         if isinstance(event, kind):
             handler(event)
@@ -147,9 +172,10 @@ module("events")
 module("events.input", BUTTON_TYPES=TYPES, ButtonDownEvent=Down, ButtonUpEvent=Up)
 module("system")
 module("system.eventbus", eventbus=types.SimpleNamespace(
-    on=lambda kind, handler, app: handlers.__setitem__(kind, handler)))
+    emit=emit, on=lambda kind, handler, app: handlers.__setitem__(kind, handler)))
 module("system.scheduler")
-module("system.scheduler.events", RequestForegroundPopEvent=Pop, RequestForegroundPushEvent=Push)
+module("system.scheduler.events", RequestForegroundPopEvent=Pop, RequestForegroundPushEvent=Push,
+       RequestStartAppEvent=Start, RequestStopAppEvent=Stop)
 module("settings", get=lambda k, d=None: store.get(k, d), set=store.__setitem__, save=lambda: None)
 module("tildatext").__path__ = [ROOT]
 module("tildatext.textmode", TextMode=Screen, COLS=80, ROWS=30, FULL=0, MONO=0)

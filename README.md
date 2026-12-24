@@ -5,7 +5,8 @@ the Keebdexpansion keyboard. It shows on the badge, or on a monitor through the
 [HDMI hexpansion](https://github.com/Corteil/tildagon-HDMI-hextension) as 80×30 characters.
 [Design](https://claude.ai/artifact/8DSuyHEVqHs5wAhtLJG4rQ).
 
-**Status: new, not released.** It edits, saves and opens files. Running Python and a console come next.
+**Status: new, not released.** It edits, saves, opens and runs files. Running has only been tested on a
+computer so far. A console comes next.
 
 - Opens any text file up to 100 KB, on the badge or an SD card
 - Python: colours, line numbers, and indents after a line ending in `:`
@@ -22,12 +23,26 @@ the Keebdexpansion keyboard. It shows on the badge, or on a monitor through the
 | Shift + Up / Down, Triangle / Cross, badge A / D | Page up / down |
 | Shift + Backspace | Delete forwards |
 | Tab, Shift + Tab | Indent, and back |
+| Ctrl + R | Run |
 | Ctrl + S, O, N | Save, Open, New |
 | Ctrl + Up / Down | Top / end of the file |
 | Badge F | Leave |
 
 Tab, Ctrl and the shape keys need a newer keyboard driver than the stock one
 ([pull request](https://github.com/sodoku/tildagon-keebdexpansion/pull/5)). The menu does the same jobs.
+
+## Running a file
+
+**Run** in the menu, or Ctrl + R, saves the file and runs it. The output page shows what it prints;
+the arrows and page keys scroll back through the last 300 lines. After an error, Enter goes to its line.
+
+- **Escape stops it**, the next time it prints, sleeps or waits in `input()`. A program that does none of
+  those can't be stopped: the editor carries on beside it, but nothing else can be run until the badge restarts.
+- **A badge app** (a file with `__app_export__`) opens as a real app. Leave it to come back here. If it
+  crashes while drawing or updating, the output page has the error. In a button handler, the error only goes to USB.
+- `asyncio` only works in a badge app: the badge has one list of tasks, which a plain program would take over.
+- A plain program should leave the screen alone: the editor is drawing on it.
+- What an imported module prints goes to USB, not to the output page.
 
 ## Monitor
 
@@ -40,14 +55,15 @@ Leaving TildaText gives the monitor back to the badge's picture.
 ```
 mpremote mkdir :apps/tildagon_text
 mpremote mkdir :apps/tildagon_text/fonts
-mpremote cp __init__.py app.py editor.py files.py highlight.py monitor.py textmode.py metadata.json :apps/tildagon_text/
+mpremote cp __init__.py app.py editor.py files.py highlight.py monitor.py output.py runner.py textmode.py metadata.json :apps/tildagon_text/
 mpremote cp fonts/cousine.ctxf :apps/tildagon_text/fonts/
 mpremote reset
 ```
 
 ## Tests
 
-On a computer: `python3 tests/test_highlight.py`, `tests/test_editor.py` and `tests/test_app.py`.
+On a computer: `python3 tests/test_highlight.py`, `tests/test_editor.py`, `tests/test_app.py` and
+`tests/test_runner.py`. The last also runs on MicroPython 1.28 for Linux: `micropython tests/test_runner.py`.
 
 `textmode.py` is a copy from the HDMI hexpansion's repository (`firmware/text-test/badge`): change it there.
 

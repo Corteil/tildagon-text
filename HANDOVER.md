@@ -5,6 +5,9 @@
 - Editing, highlighting, files, menus and the optional monitor are written, pass the computer
   tests, and work on a badge driven by a script (24 December 2026). **Not tried by hand with the
   real keyboard yet.**
+- Running files (branch `claude/run-python`, 24 December 2026): passes the tests on a computer, on
+  MicroPython 1.28 for Linux with the badge's thread lock, and with the firmware's own scheduler and event
+  bus there. **Never run on a badge.**
 - The drawing speed test was the first version of `app.py` (commit `6cbe07b`). No times were recorded.
 
 ## Files
@@ -15,13 +18,25 @@
 | `highlight.py` | Splits a line of Python into coloured pieces |
 | `files.py` | Folders, opening, safe saving |
 | `monitor.py` | The 80×30 screen: sends only the characters that changed |
+| `runner.py` | Runs a program in a thread, or starts a badge app; its output and errors |
+| `output.py` | The output page |
 | `app.py` | Keys, menus, the badge's screen, switching the monitor |
 
 ## Next
 
-1. Run the file, show its output, and jump to the line an error names.
-2. A `>>>` console.
-3. Find, copy and paste, undo.
+1. Try running on a badge (ask Brian first):
+   - `print` in a loop, `time.sleep`, `input()`; Escape stops each.
+   - `while True: pass`: does the editor stay usable? On the ESP32 the two threads share one lock, and it may not.
+   - An error: Enter goes to the line. Endless recursion: an error, not a crash (the thread's stack is 16 KB).
+   - A small badge app: opens, F comes back, runs again after a change; one that crashes in `draw`.
+   - The same with the monitor on. The app must get the mirror, and the editor the text again afterwards.
+   - A program that uses I2C or a hexpansion while the editor runs beside it.
+   - Free memory before and after a few runs.
+2. Undo.
+3. Copy, cut and paste lines.
+4. Find, and go to a line.
+5. A `>>>` console, with the variables of the last run.
+6. Tab completion.
 
 ## Times on a badge
 

@@ -8,7 +8,8 @@ import time
 import app
 from events.input import BUTTON_TYPES, ButtonDownEvent, ButtonUpEvent
 from system.eventbus import eventbus
-from system.scheduler.events import RequestForegroundPopEvent, RequestForegroundPushEvent
+from system.scheduler.events import (RequestForegroundPopEvent, RequestForegroundPushEvent,
+                                     RequestStopAppEvent)
 
 from . import files
 from .editor import Buffer, View, cut
@@ -25,12 +26,14 @@ PAUSE_MS = 300  # with a monitor, the badge's own screen waits for a pause in th
 REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "TRIANGLE", "CROSS")
 REPEAT_AFTER, REPEAT_EVERY = 450, 70
 PANEL_ROWS, PANEL_COLS = 8, 21
+OUTPUT_MS = 200  # a printing program is shown this often
+HELD_MS = 600    # the badge repeats a held button about every 200 ms
 FONT = "Cousine Regular"
 _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 
 KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
-        "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+S save",
-        "Ctrl+O open", "Ctrl+N new", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
+        "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
+        "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
 
 
 def mono_ratio(ctx):
@@ -54,6 +57,7 @@ def mono_ratio(ctx):
 
 class Menu:
     """A list to pick from. items: [(text, what to do)]"""
+    full = False  # it doesn't take the whole screen
 
     def __init__(self, title, items, back=None, at=0):
         self.title, self.items, self.back = title, items, back
@@ -78,6 +82,7 @@ class Menu:
 
 class Prompt:
     """A line to type. done(text) is called on Enter."""
+    full = False
 
     def __init__(self, title, text, done, back=None):
         self.title, self.text, self.done, self.back = title, text, done, back
@@ -111,11 +116,16 @@ class TildaTextApp(app.App):
         self.blink_from = time.ticks_ms()
         self.blink = False
         self.stale = False      # the badge's screen is behind the monitor
+        self.program = None     # the last one run
+        self.shown = None       # what of its output is on the screen
+        self.shown_at = 0
+        self.pressed = {}       # badge button: when it last came, while it is held
         self._edit(Buffer())
         eventbus.on(ButtonDownEvent, self._down, self)
         eventbus.on(ButtonUpEvent, self._up, self)
         eventbus.on(RequestForegroundPopEvent, self._popped, self)
         eventbus.on(RequestForegroundPushEvent, self._pushed, self)
+        eventbus.on(RequestStopAppEvent, self._app_stopped, self)
         if self.options["monitor"] == "ON":
             self._open_monitor()
 
@@ -183,16 +193,22 @@ class TildaTextApp(app.App):
             self._set_option("monitor", "ON")
 
     def _popped(self, event):
-        if event.app is self:
+        if self._is_running_app(event.app):  # left with F: stop it, so Run starts it afresh
+            eventbus.emit(RequestStopAppEvent(event.app))
+        elif event.app is self:
             self.held, self.shift, self.ctrl = None, False, False
             self._close_monitor()
 
     def _pushed(self, event):
         if event.app is self:
-            self.held, self.shift, self.ctrl = None, False, False
-            self.changed = True
-            if self.options["monitor"] == "ON":
-                self._open_monitor()
+            self._back_in_front()
+
+    def _back_in_front(self):
+        self.held, self.shift, self.ctrl = None, False, False
+        self.pressed.clear()
+        self.changed = True
+        if self.options["monitor"] == "ON":
+            self._open_monitor()
 
     # ---- the text --------------------------------------------------------
 
@@ -307,6 +323,72 @@ class TildaTextApp(app.App):
         if then:
             then()
 
+    # ---- running it ------------------------------------------------------
+
+    def run_file(self):
+        """Save, then run. The save matters: a program can freeze the badge."""
+        if self.program and self.program.running():
+            self.show_output()
+            self._say("Still running")
+        elif self.buffer.modified or not self.buffer.path:
+            self.save(self._start)
+        else:
+            self._start()
+
+    def _start(self):
+        from . import runner
+        b = self.buffer
+        if not b.python:
+            self._say("Only .py files run")
+            return
+        self.message = ""
+        self.program = None  # gives its memory back first
+        text = "\n".join(b.lines)
+        if runner.is_app(text):
+            self._close_monitor()  # the app's own picture goes there
+        self.program = runner.start(b.path, text)
+        if isinstance(self.program, runner.BadgeApp) and self.program.state == "error":
+            self._back_in_front()  # it never opened
+        self.show_output()
+
+    def show_output(self):
+        from .output import OutputPage
+        self.panel = OutputPage(self.program, self._to_error, self._leave_output)
+        self.changed = True
+
+    def _leave_output(self):
+        p = self.program
+        if p.running() and not p.stopping:
+            p.stop()
+            return
+        self._close_panel()
+        if p.running():
+            self._say("Still running")  # it never prints or sleeps
+
+    def _to_error(self):
+        p, b = self.program, self.buffer
+        if b.path != p.path:
+            self._say("Open that file first")
+            return
+        self._close_panel()
+        b.row = min(p.line, len(b.lines)) - 1
+        b.col = 0
+        b.home()
+        self.view.want = None
+
+    def _is_running_app(self, app):
+        return app is not None and app is getattr(self.program, "app", None)
+
+    def _app_stopped(self, event):
+        """The app being tried out was left, ended or crashed."""
+        if self._is_running_app(event.app):
+            p = self.program
+            p.ended()
+            self._back_in_front()
+            if p.state != "error" and p.out.count == 1 and not p.out.lines[0][0]:
+                self._close_panel()  # it said nothing
+                self._say("App closed")
+
     def leave(self):
         def done():
             self._close_panel()
@@ -320,17 +402,24 @@ class TildaTextApp(app.App):
         self.panel = None
         self.changed = True
 
-    def _menu(self, at=0):
+    def _menu(self, at=""):
+        """at: how the line to start on begins"""
         def switch():
             self._switch_monitor()
-            self._menu(5)
-        self.panel = Menu("TildaText", [
+            self._menu("Monitor")
+        items = [
             ("Save", self.save), ("Save as", self.save_as), ("Open", self.open), ("New", self.new),
             ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
-            ("Keys", lambda: self._list_keys()), ("Leave", self.leave)], at=at)
+            ("Keys", lambda: self._list_keys()), ("Leave", self.leave)]
+        if self.program:
+            items.insert(0, ("Output", self.show_output))
+        if self.buffer.python or not self.buffer.path:
+            items.insert(0, ("Run", self.run_file))
+        n = [i for i, item in enumerate(items) if item[0].startswith(at)]
+        self.panel = Menu("TildaText", items, at=n[0])
 
     def _list_keys(self):
-        self.panel = Menu("Keys", [(text, lambda: None) for text in KEYS], lambda: self._menu(6))
+        self.panel = Menu("Keys", [(text, lambda: None) for text in KEYS], lambda: self._menu("Keys"))
 
     def _settings(self, at=0):
         choices = (("Text size", "size", tuple(SIZES)), ("Line numbers", "numbers", ("ON", "OFF")),
@@ -344,12 +433,15 @@ class TildaTextApp(app.App):
             self._settings(at)
         sizes = [("%s: %s" % (label, self.options[name]), lambda i=i, n=name, v=values: step(i, n, v))
                  for i, (label, name, values) in enumerate(choices)]
-        self.panel = Menu("Settings", sizes, lambda: self._menu(4), at)
+        self.panel = Menu("Settings", sizes, lambda: self._menu("Settings"), at)
 
     # ---- keys ------------------------------------------------------------
 
     def _up(self, event):
         name = event.button.name
+        for kind in ("CONFIRM", "CANCEL"):
+            if BUTTON_TYPES[kind] in event.button:
+                self.pressed.pop(kind, None)
         if name == "SHIFT":
             self.shift = False
         elif name in ("CTRL", "LCTRL"):
@@ -382,6 +474,12 @@ class TildaTextApp(app.App):
                 break
         else:
             return
+        if name in ("CONFIRM", "CANCEL"):  # held: it must not go on to the next page too
+            now = time.ticks_ms()
+            before = self.pressed.get(name)
+            self.pressed[name] = now
+            if before is not None and time.ticks_diff(now, before) < HELD_MS:
+                return
         if self.panel:
             self._do_key({"CANCEL": "ESCAPE", "CONFIRM": "ENTER"}.get(name, name))
         elif name == "CANCEL":
@@ -404,6 +502,8 @@ class TildaTextApp(app.App):
             if self.panel:
                 if name == "ESCAPE":
                     (self.panel.back or self._close_panel)()
+                elif ctrl and self.panel.full and name.lower() == "r":
+                    self.run_file()
                 else:
                     self.panel.key(name)
             elif ctrl:
@@ -416,7 +516,7 @@ class TildaTextApp(app.App):
 
     def _ctrl_key(self, name):
         b = self.buffer
-        action = {"s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
+        action = {"r": self.run_file, "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
                   "LEFT": b.home, "RIGHT": b.end}.get(name.lower() if len(name) == 1 else name)
         if action:
             self.view.want = None
@@ -463,6 +563,12 @@ class TildaTextApp(app.App):
         if self.message and time.ticks_diff(now, self.message_at) >= MESSAGE_MS:
             self.message = ""
             self.changed = True
+        if self.panel and self.panel.full and time.ticks_diff(now, self.shown_at) >= OUTPUT_MS:
+            p = self.program
+            state = (p.out.version, p.state, p.stopping)
+            if state != self.shown:
+                self.shown, self.shown_at = state, now
+                self.changed = True
         blink = (time.ticks_diff(now, self.blink_from) // BLINK_MS) % 2 == 1
         draw = self.changed or blink != self.blink
         self.blink = blink
@@ -492,7 +598,15 @@ class TildaTextApp(app.App):
         return self.buffer.name() + ("*" if self.buffer.modified else "")
 
     def _show_monitor(self):
-        from .monitor import COLS, layout
+        from .monitor import COLS, TEXT_ROWS, bar, layout
+        if self.panel and self.panel.full:
+            rows, cursor = self.panel.rows(COLS, TEXT_ROWS)
+            rows = [("text", "", ((0, text, kind),), 0) for text, kind in rows]
+            rows += [("text", "", (), 0)] * (TEXT_ROWS - len(rows))
+            self.monitor.show([bar(" " + self.panel.title())] + rows
+                              + [bar(" " + (self.message or self.panel.status()))],
+                              (cursor[0] + 1, cursor[1]) if cursor else None)
+            return
         panel = None
         if self.panel:
             if isinstance(self.panel, Prompt):
@@ -510,7 +624,9 @@ class TildaTextApp(app.App):
         ctx.rgb(0, 0, 0).rectangle(-120, -120, 240, 240).fill()
         ratio = mono_ratio(ctx)
         ctx.text_baseline = ctx.MIDDLE
-        if self.panel:
+        if self.panel and self.panel.full:
+            self._draw_output(ctx, ratio)
+        elif self.panel:
             self._draw_panel(ctx, ratio)
         elif self.monitor:
             self._draw_info(ctx)
@@ -554,6 +670,27 @@ class TildaTextApp(app.App):
                 ctx.rgb(*COLOURS[kind]).move_to(x + col * cell, y).text(text.replace("\t", ">"))
         if cursor and not self.blink:
             ctx.rgb(*BRIGHT).rectangle(x + cursor[1] * cell, top + cursor[0] * step + size * 0.42, cell, 2).fill()
+
+    def _draw_output(self, ctx, ratio):
+        page = self.panel
+        status = self.message or page.status()
+        if self.monitor:
+            self._centred(ctx, -20, 20, HEAD, page.title(), 18)
+            self._centred(ctx, 14, 16, BRIGHT, status, 22)
+            return
+        cols, rows, step = SIZES[self.options["size"]]
+        cell = WIDTH / cols
+        size = min(cell / ratio, step * 1.1)
+        self._centred(ctx, -89, 14, HEAD, page.title(), 18)
+        self._centred(ctx, 90, 13, HEAD if self.message else DIM, status, 17)
+        ctx.text_align = ctx.LEFT
+        ctx.font_size = size
+        top = -(rows - 1) * step / 2
+        shown, cursor = page.rows(cols, rows)
+        for n, (text, kind) in enumerate(shown):
+            ctx.rgb(*COLOURS[kind]).move_to(LEFT, top + n * step).text(text)
+        if cursor and not self.blink:
+            ctx.rgb(*BRIGHT).rectangle(LEFT + cursor[1] * cell, top + cursor[0] * step + size * 0.42, cell, 2).fill()
 
     def _draw_panel(self, ctx, ratio):
         lines, picked, typed = self.panel.shown(PANEL_ROWS)
