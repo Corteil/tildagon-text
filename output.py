@@ -33,18 +33,22 @@ class OutputPage:
         p = self.program
         if name in ("TRIANGLE", "CROSS") or name in ("UP", "DOWN") and not self._takes_arrows():
             by = 1 if name in ("UP", "DOWN") else max(1, self.page - 1)
-            self.up = max(0, self.up + (by if name in ("UP", "TRIANGLE") else -by))
+            self.scroll(by if name in ("UP", "TRIANGLE") else -by)
         elif p.asking:
             self.up = 0
             if name == "ENTER":
                 text = self.typed
                 self._type("")
                 p.out.write(text + "\n")
-                p.answer = text
+                p.answers.append(text)
             else:
                 self._edit(name)
         elif not p.running():
             self._idle_key(name)
+
+    def scroll(self, rows):
+        """Back by this many rows, or on if negative."""
+        self.up = max(0, self.up + rows)
 
     def _takes_arrows(self):
         return False

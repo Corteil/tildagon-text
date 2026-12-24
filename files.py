@@ -57,7 +57,9 @@ def read(path):
 def write(path, lines, eol="\n"):
     """Write beside the old file first and only then replace it, so that a full or
     removed card can't lose what was there."""
-    spare = path + ".new"
+    spare, n = path + ".new", 2
+    while exists(spare):  # someone's file, or all that is left after a power cut
+        spare, n = "%s.new%d" % (path, n), n + 1
     size, eol, waiting = 0, eol.encode(), bytearray()
     try:
         with open(spare, "wb") as f:
@@ -73,7 +75,7 @@ def write(path, lines, eol="\n"):
             size += len(waiting)
         if os.stat(spare)[6] != size:
             raise OSError("not all of it was written")
-    except OSError:
+    except (OSError, MemoryError):
         try:
             os.remove(spare)
         except OSError:

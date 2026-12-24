@@ -1,5 +1,5 @@
 """The text being edited, and how it is laid out in rows. No badge imports."""
-from .highlight import PLAIN, _word, highlight
+from .highlight import COMMENT, PLAIN, _word, highlight
 
 INDENT = 4
 STEPS = 100      # changes that can be undone
@@ -242,13 +242,13 @@ class Buffer:
         before, after = line[:self.col], line[self.col:]
         indent = before[:len(before) - len(before.lstrip())]
         if self.python:
-            pieces = highlight(before, self.quotes[row])[0]
+            pieces = [p for p in highlight(before, self.quotes[row])[0] if p[2] != COMMENT]
             if pieces and pieces[-1][2] == PLAIN and pieces[-1][1].endswith(":"):
                 indent += " " * INDENT
             if not line.strip():
                 before = after = ""  # leave no spaces behind on an empty line
+        self.lines.insert(row + 1, indent + after)  # first: if the memory is full, nothing is lost
         self.lines[row] = before
-        self.lines.insert(row + 1, indent + after)
         self.quotes.insert(row + 1, None)
         if row + 1 < self.known:
             self.known += 1

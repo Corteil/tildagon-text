@@ -1145,6 +1145,48 @@ __app_export__ = Mine
         fake.click()
         self.assertIsNone(app.panel)
 
+    def test_escape_from_the_words_changes_nothing(self):
+        app = self.app
+        app._edit(Buffer("prin_a = 1\nprin_b = 2\nprin_", "/a.py"))
+        b = app.buffer
+        b.last()
+        key("TAB")
+        self.assertEqual(app.panel.title, "prin_..")
+        key("ESCAPE")
+        self.assertEqual((app.panel, b.modified, b.undos, b.lines[2]), (None, False, [], "prin_"))
+
+    def test_an_app_that_exits_as_it_starts(self):
+        self.write_and_run("raise SystemExit\n__app_export__ = 1\n")
+        self.assertEqual(self.app.program.state, "error")
+
+    def test_two_answers_typed_quickly(self):
+        app = self.app
+        app._edit(Buffer("a = input()\nb = input()\nprint(a + '|' + b)", self.dir.name + "/q.py"))
+        key("R", ctrl=True)
+        p = app.program
+        end = time.time() + 5
+        while not p.asking and time.time() < end:
+            time.sleep(0.001)
+        typed("one\ntwo\n")  # the program hasn't seen the first yet
+        while p.running() and time.time() < end:
+            time.sleep(0.005)
+            fake.now[0] += 5
+        settle(app)
+        self.assertIn("one|two", [text for text, kind in p.out.lines])
+
+    def test_the_wheel_scrolls_the_console(self):
+        app = self.app
+        self.write_and_run("for i in range(60): print(i)")
+        key("K", ctrl=True)
+        app.entered.append("old")
+        page = app.panel
+        settle(app)
+        page.rows(20, 8)
+        for name, parent, up in (("WHEELUP", "UP", 3), ("WHEELUP", "UP", 6), ("WHEELDOWN", "DOWN", 3),
+                                 ("WHEELDOWN", "DOWN", 0), ("WHEELDOWN", "DOWN", 0)):
+            fake.click(name, parent)
+            self.assertEqual((page.up, page.typed), (up, ""))
+
     def test_clicks_on_the_output(self):
         app = self.app
         app._edit(Buffer("x = 1\n1 / 0\n", self.dir.name + "/e.py"))

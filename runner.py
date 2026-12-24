@@ -197,7 +197,7 @@ class Program:
         self.line = None          # where the error was
         self.stopping = False
         self.asking = False       # it waits in input()
-        self.answer = None
+        self.answers = []         # lines typed that no input() has taken yet
         self.ident = None
         self.breath = time.ticks_ms()
         self.space = {}           # its variables, kept for the console
@@ -248,6 +248,7 @@ class Script(Program):
     def _begin(self, work, folder):
         self.state, self.line = "running", None
         self.stopping = self.asking = False
+        self.answers = []
         self.space["print"], self.space["input"] = self._print, self._input
         changed = self._change_modules()
 
@@ -348,14 +349,14 @@ class Script(Program):
         if not self.is_me():
             raise RuntimeError("input() only works in the main program")
         self.out.print(prompt, end="")
-        self.answer, self.asking = None, True
+        self.asking = True
         self.out.version += 1
         try:
-            while self.answer is None:
+            while not self.answers:
                 self._sleep_ms(SLICE_MS)
         finally:
             self.asking = False
-        return self.answer
+        return self.answers.pop(0)
 
 
 def module_name(path):
@@ -381,7 +382,7 @@ class BadgeApp(Program):
             exec(code, space)
             self.app = space["__app_export__"]()
             self._watch()
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # sys.exit() in the file must not end the editor
             self.app = None
             self.folder.close()
             self.failed(e)

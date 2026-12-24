@@ -518,7 +518,8 @@ class TildaTextApp(app.App):
 
         def put(name):
             self.panel = page
-            insert(name[len(part):])
+            if name != part:  # Escape: leave the text and its undo steps alone
+                insert(name[len(part):])
         if not names:
             self._say("Nothing to add")
         elif len(names) == 1 or len(common(names)) > len(part):
@@ -859,8 +860,11 @@ class TildaTextApp(app.App):
                 self._do_key("ENTER")
         else:
             for name in ("UP", "DOWN"):
-                if BUTTON_TYPES[name] in button:
-                    for _ in range(1 if self.panel and not self.panel.full else WHEEL_LINES):
+                if BUTTON_TYPES[name] in button and self.panel and self.panel.full:
+                    self.panel.scroll(WHEEL_LINES if name == "UP" else -WHEEL_LINES)
+                    self.changed = True
+                elif BUTTON_TYPES[name] in button:
+                    for _ in range(1 if self.panel else WHEEL_LINES):
                         self._do_key(name)
 
     def _badge_button(self, button):

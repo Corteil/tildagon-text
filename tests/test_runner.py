@@ -95,7 +95,7 @@ def test_input():
     p = begin("n = input('Name? ')\nprint('Hi', n)")
     check("asks", wait(p, 1000, lambda: p.asking))
     check("prompt", p.out.lines[-1][0] == "Name? ", p.out.lines)
-    p.answer = "Bo"
+    p.answers.append("Bo")
     wait(p)
     check("answer", lines(p) == ["Name? Hi Bo"], lines(p))
 
@@ -197,7 +197,7 @@ def test_console():
     check("goes on after a stop", enter(c, "n") == ["8"])
     c.enter("n = input('? ')")
     check("console asks", wait(c, 1000, lambda: c.asking))
-    c.answer = "hi"
+    c.answers.append("hi")
     wait(c)
     check("console answer", enter(c, "n")[-1:] == ["'hi'"])
     check("console puts modules back", not any(isinstance(m, runner.Wrapped) for m in sys.modules.values()))

@@ -87,6 +87,22 @@ class UndoTest(unittest.TestCase):
             b.redo()
             self.assertEqual("\n".join(b.lines), after)
 
+    def test_enter_after_a_colon_and_a_comment(self):
+        for line, want in (("if x:  # why", "    "), ("x = 1  # so:", ""), ("# if x:", ""), ("if x:", "    ")):
+            b = Buffer(line, "/a.py")
+            b.end()
+            b.newline()
+            self.assertEqual(b.lines, [line, want])
+
+    def test_saving_leaves_other_files_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("a", "old"), ("a.new", "mine"), ("a.new2", "mine too")):
+                with open(d + "/" + name, "w") as f:
+                    f.write(text)
+            files.write(d + "/a", ["x", "y"])
+            self.assertEqual([files.read(d + "/" + n) for n in ("a", "a.new", "a.new2")], ["x\ny", "mine", "mine too"])
+            self.assertEqual(files.listing(d)[1], ["a", "a.new", "a.new2"])
+
     def test_selecting_a_word(self):
         b = Buffer("my_name2 = caf\u00e9(x)==  1", "/a.py")
         for col, want in ((0, "my_name2"), (4, "my_name2"), (7, "my_name2"), (8, " "), (9, "="), (12, "caf\u00e9"),
@@ -358,7 +374,11 @@ class FilesTest(unittest.TestCase):
     def test_full_card_keeps_the_old_file(self):
         self.raw(b"old")
         real = os.stat
-        os.stat = lambda p, *a, **k: (0, 0, 0, 0, 0, 0, 1) if str(p).endswith(".new") else real(p, *a, **k)
+
+        def stat(p, *a, **k):
+            found = real(p, *a, **k)
+            return (0, 0, 0, 0, 0, 0, 1) if str(p).endswith(".new") else found
+        os.stat = stat
         try:
             with self.assertRaises(OSError):
                 files.write(self.path, ["something longer"])

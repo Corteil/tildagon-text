@@ -37,6 +37,7 @@
    - The console (Ctrl+K): a line, a block, an error, `input()`, Escape on `time.sleep(100)`. How long a short
      line takes to answer, and the free memory after many lines.
    - Tab: how long it takes in a long file, and with an object from the last run.
+   - `sys.exit()` as an app starts: the editor stays and shows it.
    - The shape keys and the logo key (held, with the arrows), with the driver from pull request 5. Do three keys
      together arrive, as in logo + Shift + Up? Fn with Space, Escape or a shape must only change the lights.
    - The menu and its File and Edit pages with the badge's buttons alone.
