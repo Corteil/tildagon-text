@@ -33,11 +33,14 @@ class Buffer:
     """Lines of text with a cursor at (row, col)."""
 
     def __init__(self, text="", path=None):
+        """text: a string, or a list of lines, which then belongs to the buffer."""
         self.eol = "\n"
-        lines = text.split("\n")
-        if len(lines) > 1 and all(line.endswith("\r") for line in lines[:-1]):
+        lines = text.split("\n") if isinstance(text, str) else text
+        last = len(lines) - 1
+        if last and all(lines[i].endswith("\r") for i in range(last)):
             self.eol = "\r\n"
-            lines = [line[:-1] for line in lines[:-1]] + lines[-1:]
+            for i in range(last):  # one at a time: a big file may not fit in the memory twice
+                lines[i] = lines[i][:-1]
         self.lines = lines
         self.row = self.col = 0
         self.anchor = None  # (row, col): the text from there to the cursor is selected
@@ -247,9 +250,18 @@ class Buffer:
                 indent += " " * INDENT
             if not line.strip():
                 before = after = ""  # leave no spaces behind on an empty line
-        self.lines.insert(row + 1, indent + after)  # first: if the memory is full, nothing is lost
+        try:  # if the memory is full, all stays as it was
+            new = indent + after
+            self.quotes.insert(row + 1, None)
+            try:
+                self.lines.insert(row + 1, new)
+            except MemoryError:
+                self.quotes.pop(row + 1)
+                raise
+        except MemoryError:
+            self.undos.pop()
+            raise
         self.lines[row] = before
-        self.quotes.insert(row + 1, None)
         if row + 1 < self.known:
             self.known += 1
         self.row, self.col = row + 1, len(indent)

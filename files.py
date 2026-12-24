@@ -1,8 +1,10 @@
 """Folders, and reading and writing text files without losing any."""
+import gc
 import os
 
-PIECE = 4096   # bytes written at a time
-MOST = 100000  # bytes; bigger files are refused rather than filling the memory
+PIECE = 4096    # bytes written at a time
+LEAST = 60000   # bytes of memory to leave when opening a file, for the editor to work in
+ROOM = 200000   # with less than this left, say so
 
 
 def exists(path):
@@ -40,18 +42,48 @@ def listing(folder):
     return sorted(folders), sorted(names)
 
 
+def free():
+    """Bytes of memory left, with what the badge can still add; None on a computer."""
+    if not hasattr(gc, "mem_free"):
+        return None
+    if gc.mem_free() < ROOM:
+        gc.collect()
+    return gc.mem_free()
+
+
 def read(path):
-    """The text of a file. ValueError if it can't be edited safely."""
-    if os.stat(path)[6] > MOST:
-        raise ValueError("file too big")
-    with open(path, "rb") as f:
-        data = f.read()
-    if b"\0" in data:
-        raise ValueError("not a text file")
+    """The lines of a file, read a piece at a time so that it is only in the memory once.
+    ValueError if it can't be edited safely, MemoryError if it doesn't fit."""
+    lines, rest, n = [], b"", 0
     try:
-        return data.decode()
+        with open(path, "rb") as f:
+            while True:
+                piece = f.read(PIECE)
+                if not piece:
+                    break
+                if b"\0" in piece:
+                    raise ValueError("not a text file")
+                parts = (rest + piece).split(b"\n")
+                rest = parts.pop()
+                for part in parts:
+                    lines.append(part.decode())
+                n += 1
+                if n % 8 == 0:  # not for every piece: it takes a while
+                    gc.collect()  # what is left of the pieces would break up the free memory
+                    left = free()
+                    if left is not None and left < LEAST:
+                        raise MemoryError("file too big")
+        lines.append(rest.decode())
     except UnicodeError:
         raise ValueError("not a text file")
+    return lines
+
+
+def check_room(count):
+    """MemoryError unless a file of so many lines can be edited: its two lists of lines
+    need space in one piece to grow into, beside where they are."""
+    spare = [None] * (count * 2), [None] * (count * 2)
+    del spare
 
 
 def write(path, lines, eol="\n"):

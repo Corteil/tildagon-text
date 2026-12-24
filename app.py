@@ -319,12 +319,25 @@ class TildaTextApp(app.App):
 
     def _load(self, path):
         try:
-            text = files.read(path)
-        except (OSError, ValueError, MemoryError) as e:
+            buffer = Buffer(files.read(path), path)
+            files.check_room(len(buffer.lines))
+        except (OSError, ValueError) as e:
             self._say("Can't open: %s" % e)
             return
-        self._edit(Buffer(text, path))
+        except MemoryError:
+            buffer = None
+            if self.buffer.path and not self.buffer.modified:  # it is saved: make room, try again
+                self._edit(Buffer())
+                gc.collect()
+                self._load(path)
+            else:
+                self._say("Too big for the memory")
+            return
+        self._edit(buffer)
         self._close_panel()
+        left = files.free()
+        if left is not None and left < files.ROOM:
+            self._say("Memory nearly full")
 
     def save(self, then=None):
         if self.buffer.path:

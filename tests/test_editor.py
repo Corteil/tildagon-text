@@ -87,6 +87,21 @@ class UndoTest(unittest.TestCase):
             b.redo()
             self.assertEqual("\n".join(b.lines), after)
 
+    def test_enter_with_the_memory_full(self):
+        class Full(list):
+            def insert(self, *a):
+                raise MemoryError
+        for name in ("lines", "quotes"):
+            b = Buffer("one two\nthree", "/a.py")
+            b.insert("x")
+            b.col = 4
+            setattr(b, name, Full(getattr(b, name)))
+            with self.assertRaises(MemoryError):
+                b.newline()
+            self.assertEqual((b.lines, len(b.quotes), b.row, b.col), (["xone two", "three"], 2, 0, 4))
+            b.undo()
+            self.assertEqual(b.lines, ["one two", "three"])
+
     def test_enter_after_a_colon_and_a_comment(self):
         for line, want in (("if x:  # why", "    "), ("x = 1  # so:", ""), ("# if x:", ""), ("if x:", "    ")):
             b = Buffer(line, "/a.py")
@@ -100,7 +115,8 @@ class UndoTest(unittest.TestCase):
                 with open(d + "/" + name, "w") as f:
                     f.write(text)
             files.write(d + "/a", ["x", "y"])
-            self.assertEqual([files.read(d + "/" + n) for n in ("a", "a.new", "a.new2")], ["x\ny", "mine", "mine too"])
+            self.assertEqual([files.read(d + "/" + n) for n in ("a", "a.new", "a.new2")],
+                             [["x", "y"], ["mine"], ["mine too"]])
             self.assertEqual(files.listing(d)[1], ["a", "a.new", "a.new2"])
 
     def test_selecting_a_word(self):
@@ -387,8 +403,35 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(self.raw(), b"old")
         self.assertEqual(os.listdir(self.dir.name), ["a.txt"])
 
+    def test_big_files(self):
+        rnd = random.Random(7)
+        for eol in ("\n", "\r\n"):
+            lines = ["\u00a3" * rnd.randrange(3) + "x" * rnd.randrange(90) for _ in range(9000)]
+            self.raw(eol.join(lines).encode())
+            b = Buffer(files.read(self.path), self.path)
+            self.assertEqual((b.lines, b.eol), (lines, eol))
+            files.write(self.path, b.lines, b.eol)
+            self.assertEqual(self.raw(), eol.join(lines).encode())
+        for text in ("", "\n", "a", "a\n", "\n\nb", "x" * 9000, "x" * 4095 + "\r\ny", "x" * 4096 + "\n"):
+            self.raw(text.encode())
+            self.assertEqual(files.read(self.path), text.split("\n"))
+
+    def test_a_file_that_does_not_fit(self):
+        self.raw(b"some text\n" * 20000)
+        left = [1000000]
+
+        def mem_free():
+            left[0] -= 100000
+            return left[0]
+        files.gc.mem_free = mem_free
+        try:
+            with self.assertRaises(MemoryError):
+                files.read(self.path)
+        finally:
+            del files.gc.mem_free
+
     def test_refuses_what_it_would_damage(self):
-        for data in (b"\0abc", b"\xff\xfe", b"x" * (files.MOST + 1)):
+        for data in (b"\0abc", b"\xff\xfe", b"ok\n" * 3000 + b"\xff\n"):
             self.raw(data)
             with self.assertRaises(ValueError):
                 files.read(self.path)

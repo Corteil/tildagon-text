@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_badge as fake  # noqa: E402
 from fake_badge import Ctx, Screen, badge, key, typed  # noqa: E402
-from tildatext import monitor  # noqa: E402
+from tildatext import files, monitor  # noqa: E402
 from tildatext.editor import Buffer  # noqa: E402
 from tildatext.app import Menu, TildaTextApp  # noqa: E402
 
@@ -1144,6 +1144,30 @@ __app_export__ = Mine
         self.pointing(top, left - 2)
         fake.click()
         self.assertIsNone(app.panel)
+
+    def test_a_file_too_big_for_the_memory(self):
+        app = self.app
+        real, tries = files.read, []
+
+        def read(path):
+            tries.append(app.buffer.path)
+            if len(tries) <= fails:
+                raise MemoryError
+            return real(path)
+        for name in ("a", "b"):
+            with open(self.dir.name + "/" + name, "w") as f:
+                f.write(name)
+        files.read = read
+        try:
+            for modified, fails, want in ((False, 1, "b"), (False, 9, ""), (True, 1, "a")):
+                app._edit(Buffer("a", self.dir.name + "/a"))
+                app.buffer.modified = modified
+                del tries[:]
+                app._load(self.dir.name + "/b")
+                self.assertEqual(app.buffer.lines, [want])  # text that isn't saved is never let go
+                self.assertEqual(app.message, "" if want == "b" else "Too big for the memory")
+        finally:
+            files.read = real
 
     def test_escape_from_the_words_changes_nothing(self):
         app = self.app
