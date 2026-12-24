@@ -34,11 +34,16 @@ _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 
 SHIFTED = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
            "BACKSPACE": "DELETE", "TAB": "UNTAB"}
+LOGO = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END"}  # with the logo key held
+# The keyboard's driver sets its lights with Fn and these, and sends them to us as well.
+LIGHTS = ("SQUARE", "TRIANGLE", "CROSS", "CIRCLE", "CLOUD", "DIAMOND", "SOLDERPARTY", "ESCAPE", "SPACE",
+          "RIGHT", "DOWN")
 SHAPES = ("SQUARE", "CIRCLE", "CLOUD", "DIAMOND")
 KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
         "Shift+Backspace:", " delete forwards", "Tab: finish a word", "Tab, Shift+Tab:", " indent", "Square: run", " Shift: output",
         "Circle: console", " Shift: clear it", "Cloud: save", " Shift: open",
         "Diamond: find next", " Shift: find", "Triangle/Cross:", " page up/down", " Shift: top/end",
+        "Logo+Left/Right:", " start/end of line", "Logo+Up/Down:", " page up/down", " Shift: top/end",
         "Ctrl+R run",
         "Ctrl+K console", "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
@@ -121,8 +126,9 @@ class TildaTextApp(app.App):
         self.monitor = None
         self.message, self.message_at = "", 0
         self.folder = "/sdcard" if files.is_dir("/sdcard") else "/"
-        self.shift = self.ctrl = self.fn = False
+        self.shift = self.ctrl = self.fn = self.logo = False
         self.held = None        # (key, shift, ctrl) being held, to repeat it
+        self.held_name = None   # what the keyboard calls it
         self.repeat_at = 0
         self.changed = True     # something to show is different
         self.blink_from = time.ticks_ms()
@@ -213,7 +219,8 @@ class TildaTextApp(app.App):
         if self._is_running_app(event.app):  # left with F: stop it, so Run starts it afresh
             eventbus.emit(RequestStopAppEvent(event.app))
         elif event.app is self:
-            self.held, self.shift, self.ctrl, self.fn = None, False, False, False
+            self.held = None
+            self.shift = self.ctrl = self.fn = self.logo = False
             self._close_monitor()
 
     def _pushed(self, event):
@@ -221,7 +228,8 @@ class TildaTextApp(app.App):
             self._back_in_front()
 
     def _back_in_front(self):
-        self.held, self.shift, self.ctrl, self.fn = None, False, False, False
+        self.held = None
+        self.shift = self.ctrl = self.fn = self.logo = False
         self.pressed.clear()
         self.changed = True
         if self.options["monitor"] == "ON":
@@ -667,7 +675,9 @@ class TildaTextApp(app.App):
             self.ctrl = False
         elif name == "FN":
             self.fn = False
-        elif self.held and self.held[0] == name:
+        elif name == "SOLDERPARTY":
+            self.logo = False
+        elif self.held and self.held_name == name:
             self.held = None
 
     def _down(self, event):
@@ -688,12 +698,20 @@ class TildaTextApp(app.App):
             return
         if name in ("LSHIFT", "RSHIFT"):  # held; the SHIFT above is what counts
             return
-        if self.fn and name in SHAPES + ("TRIANGLE", "CROSS"):
+        if self.fn and name in LIGHTS:
             return  # sets the keyboard's lights
+        if name == "SOLDERPARTY":
+            self.logo = True
+            return
         shift, self.shift = self.shift, False
-        self._do_key(name, shift, self.ctrl)
+        ctrl, self.held_name = self.ctrl, name
+        if self.logo:
+            name, ctrl = LOGO.get(name), False
+            if not name:
+                return
+        self._do_key(name, shift, ctrl)
         if name in REPEAT:
-            self.held = (name, shift, self.ctrl)
+            self.held = (name, shift, ctrl)
             self.repeat_at = time.ticks_add(time.ticks_ms(), REPEAT_AFTER)
 
     def _badge_button(self, button):

@@ -29,6 +29,9 @@ been tested on a computer so far.
 | Cloud, Shift + Cloud | Save, Open |
 | Diamond, Shift + Diamond | Find next, Find |
 | Shift + Triangle / Cross | Top / end of the file |
+| Logo + Left / Right | Start / end of the line |
+| Logo + Up / Down | Page up / down |
+| Logo + Shift + Up / Down | Top / end of the file |
 | Tab after a word | Finish it, or list what it could be |
 | Tab, Shift + Tab | Indent, and back |
 | Ctrl + R | Run |
@@ -44,7 +47,7 @@ been tested on a computer so far.
 | Ctrl + Up / Down | Top / end of the file |
 | Badge F | Leave |
 
-Tab, Ctrl and the shape keys need a newer keyboard driver than the stock one
+Tab, Ctrl, the logo and the shape keys need a newer keyboard driver than the stock one
 ([pull request](https://github.com/sodoku/tildagon-keebdexpansion/pull/5)). The menu does the same jobs.
 
 ## Running a file
@@ -61,7 +64,8 @@ the arrows and page keys scroll back through the last 300 lines. After an error,
 - What an imported module prints goes to USB, not to the output page.
 
 Square and Circle work on the output page and in the console too. The key that opened a page also goes back
-from it, and leaves a running program going. Fn with a shape sets the keyboard's lights.
+from it, and leaves a running program going. The logo
+is the Solder Party key, next to Ctrl. TildaText ignores the keys that set the keyboard's lights with Fn.
 
 ## Finishing words
 

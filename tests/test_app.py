@@ -716,6 +716,64 @@ __app_export__ = Mine
         key("CIRCLE")
         self.assertIsNotNone(app.panel)
 
+    def test_fn_keys_that_set_the_lights_do_nothing_here(self):
+        app = self.app
+        app._edit(Buffer("ab\ncd"))
+        fake.emit(fake.Down(fake.Button("FN", "Keyboard")))
+        for name in ("SPACE", "ESCAPE", "RIGHT", "DOWN", "SOLDERPARTY"):
+            key(name)
+        self.assertEqual((app.panel, app.buffer.lines, app.buffer.row, app.buffer.col), (None, ["ab", "cd"], 0, 0))
+        fake.emit(fake.Up(fake.Button("FN", "Keyboard")))
+        key("SPACE")
+        self.assertEqual(app.buffer.lines[0], " ab")
+
+    def test_logo_with_the_arrows(self):
+        app = self.app
+        app._edit(Buffer("\n".join("line %d" % n for n in range(100))))
+        settle(app)
+        at = lambda: (app.buffer.row, app.buffer.col)
+        logo = fake.Button("SOLDERPARTY", "Keyboard")
+        key("SOLDERPARTY")  # nothing by itself
+        self.assertEqual((at(), app.buffer.modified), ((0, 0), False))
+        fake.emit(fake.Down(logo))
+        key("RIGHT")
+        self.assertEqual(at(), (0, 6))
+        key("LEFT")
+        self.assertEqual(at(), (0, 0))
+        key("DOWN", shift=True)
+        self.assertEqual(at(), (99, 7))
+        key("UP", shift=True)
+        self.assertEqual(at(), (0, 0))
+        key("X")  # not typed
+        self.assertFalse(app.buffer.modified)
+        down = fake.Button("DOWN", "Keyboard", fake.TYPES["DOWN"])
+        page = app.view.rows - 1
+        fake.emit(fake.Down(down))
+        self.assertEqual(app.buffer.row, page)
+        fake.now[0] += 1000
+        app.update(0)  # it repeats while held
+        self.assertEqual(app.buffer.row, 2 * page)
+        fake.emit(fake.Up(down))
+        fake.now[0] += 1000
+        app.update(0)
+        self.assertEqual(app.buffer.row, 2 * page)
+        fake.emit(fake.Up(logo))
+        key("DOWN")
+        self.assertEqual(app.buffer.row, 2 * page + 1)
+
+    def test_logo_in_the_console(self):
+        app = self.app
+        key("CIRCLE")
+        typed("abc")
+        fake.emit(fake.Down(fake.Button("SOLDERPARTY", "Keyboard")))
+        key("LEFT")
+        self.assertEqual(app.panel.at, 0)
+        key("RIGHT")
+        self.assertEqual(app.panel.at, 3)
+        app._back_in_front()  # its release went to another app
+        key("LEFT")
+        self.assertEqual(app.panel.at, 2)
+
     def test_shift_does_not_lose_the_place(self):
         app = self.app
         self.write_and_run("for i in range(60): print('row', i)")
