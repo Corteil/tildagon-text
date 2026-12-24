@@ -122,15 +122,18 @@ class Buffer:
 
     def _swap(self, step):
         """Put a step's lines back. Returns the step that reverses that."""
-        row, end = step.row, step.row + step.count
-        back = _Step(step.kind, row, self.lines[row:end], len(step.lines), step.before)
+        old = self.lines[step.row:step.row + step.count]
+        back = _Step(step.kind, step.row, old, len(step.lines), step.before)
         back.after = step.after
-        self.lines[row:end] = step.lines
+        self._replace(step.row, step.count, step.lines)
+        return back
+
+    def _replace(self, row, count, lines):
+        self.lines[row:row + count] = lines
         # the colours from here on are worked out again when they are next shown
-        self.known = min(self.known, row + 1)
+        self.known = min(self.known, row + 1, len(self.lines))
         self.quotes = self.quotes[:self.known] + [None] * (len(self.lines) - self.known)
         self.modified = True
-        return back
 
     def undo(self):
         """False if there is nothing to undo."""
@@ -232,6 +235,23 @@ class Buffer:
             self.col = max(0, self.col - n)
             self._done()
             self._touched(self.row)
+
+    def cut_line(self):
+        """Take out the cursor's line and return it."""
+        row, line = self.row, self.lines[self.row]
+        new = [] if len(self.lines) > 1 else [""]
+        self._about_to("cut", row, 1, len(new))
+        self._replace(row, 1, new)
+        self.row, self.col = min(row, len(self.lines) - 1), 0
+        self._done()
+        return line
+
+    def paste(self, lines):
+        """Put lines in above the cursor's, which stays on its line."""
+        self._about_to("paste", self.row, 0, len(lines))
+        self._replace(self.row, 0, lines)
+        self.row += len(lines)
+        self._done()
 
     # ---- moving ----------------------------------------------------------
 

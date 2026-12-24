@@ -35,7 +35,8 @@ class UndoTest(unittest.TestCase):
                         b.quote_at(len(b.lines) - 1)
                     before, last = list(b.lines), b.undos[-1] if b.undos else None
                     rnd.choice([lambda: b.insert(rnd.choice(["a", " ", '"""', "#"])), b.newline,
-                                b.backspace, b.delete, b.untab])()
+                                b.backspace, b.delete, b.untab, b.cut_line,
+                                lambda: b.paste(rnd.choice([["p"], ['"""', "q"], ["", "r", ""]]))])()
                     if b.undos and b.undos[-1] is not last:
                         texts.append(before)
                 texts = texts[-len(b.undos):]
@@ -57,6 +58,19 @@ class UndoTest(unittest.TestCase):
                     self.assertEqual([b.quote_at(i) for i in range(len(b.lines))], quotes(b.lines))
                 self.assertEqual(b.kept, sum(step.size for step in b.undos))
                 texts = texts[:len(b.undos)]
+
+    def test_cut_and_paste_lines(self):
+        b = Buffer("a\nb\nc")
+        b.row, b.col = 2, 1
+        self.assertEqual((b.cut_line(), b.lines, b.row, b.col), ("c", ["a", "b"], 1, 0))
+        b.paste(["x", "y"])
+        self.assertEqual((b.lines, b.row), (["a", "x", "y", "b"], 3))
+        b.undo()
+        self.assertEqual((b.lines, b.row), (["a", "b"], 1))
+        b.undo()
+        self.assertEqual((b.lines, b.row, b.col), (["a", "b", "c"], 2, 1))
+        b = Buffer("only")
+        self.assertEqual((b.cut_line(), b.lines), ("only", [""]))
 
     def test_a_word_at_a_time(self):
         b = Buffer("")

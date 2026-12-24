@@ -34,7 +34,8 @@ _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
         "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
         "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
-        "Ctrl+Y redo", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
+        "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
+        " (again: next too)", "Ctrl+V paste above", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
 
 
 def mono_ratio(ctx):
@@ -116,6 +117,8 @@ class TildaTextApp(app.App):
         self.changed = True     # something to show is different
         self.blink_from = time.ticks_ms()
         self.blink = False
+        self.clip = []          # the lines copied or cut
+        self.taking = None      # how the last copy or cut left things, while it can go on
         self.stale = False      # the badge's screen is behind the monitor
         self.program = None     # the last one run
         self.shown = None       # what of its output is on the screen
@@ -331,6 +334,53 @@ class TildaTextApp(app.App):
             self._say("Nothing to " + ("redo" if redo else "undo"))
         self.view.want = None
 
+    def _place(self, kind):
+        b = self.buffer
+        return kind, b, b.row, b.col, b.undos[-1] if b.undos else None
+
+    def _goes_on(self, kind):
+        """The last thing done was the same: another line joins the ones taken."""
+        return self.taking is not None and self.taking == self._place(kind)
+
+    def copy(self):
+        self._close_panel()
+        b = self.buffer
+        more = self._goes_on("copy")
+        at = b.row + (len(self.clip) if more else 0)
+        if at >= len(b.lines):
+            self._say("No more lines")
+            return
+        # a new list: an undo step may still hold the old one
+        self.clip = (self.clip if more else []) + [b.lines[at]]
+        self.taking = self._place("copy")
+        self._say_lines("copied")
+
+    def cut(self):
+        self._close_panel()
+        b = self.buffer
+        more = self._goes_on("cut")
+        if (more and self.at_end) or b.lines == [""]:
+            self._say("No more lines" if more else "Nothing to cut")
+            return
+        self.at_end = b.row == len(b.lines) - 1  # the cursor goes to the line above
+        self.clip = (self.clip if more else []) + [b.cut_line()]
+        self.taking = self._place("cut")
+        self.view.want = None
+        self._say_lines("cut")
+
+    def paste(self):
+        self._close_panel()
+        if not self.clip:
+            self._say("Nothing to paste")
+            return
+        self.buffer.paste(self.clip)
+        self.view.want = None
+        self._say_lines("pasted")
+
+    def _say_lines(self, what):
+        n = len(self.clip)
+        self._say("%d line%s %s" % (n, "" if n == 1 else "s", what))
+
     # ---- running it ------------------------------------------------------
 
     def run_file(self):
@@ -419,6 +469,10 @@ class TildaTextApp(app.App):
             ("Save", self.save), ("Save as", self.save_as), ("Open", self.open), ("New", self.new),
             ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
             ("Keys", lambda: self._list_keys()), ("Leave", self.leave)]
+        if self.clip:
+            items.insert(1, ("Paste", self.paste))
+        items.insert(1, ("Cut next line" if self._goes_on("cut") else "Cut line", self.cut))
+        items.insert(1, ("Copy next line" if self._goes_on("copy") else "Copy line", self.copy))
         if self.buffer.redos:
             items.insert(1, ("Redo", lambda: self.undo(True)))
         if self.buffer.undos:
@@ -530,10 +584,14 @@ class TildaTextApp(app.App):
         b = self.buffer
         if name == "Z":  # with shift
             name = "y"
-        action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file, "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
+        action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file,
+                  "c": self.copy, "x": self.cut, "v": self.paste,
+                  "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
                   "LEFT": b.home, "RIGHT": b.end}.get(name.lower() if len(name) == 1 else name)
         if action:
             self.view.want = None
+            if name.lower() not in ("c", "x"):
+                self.taking = None
             action()
 
     def _edit_key(self, name, shift):
@@ -541,6 +599,8 @@ class TildaTextApp(app.App):
         if shift:
             name = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
                     "BACKSPACE": "DELETE", "TAB": "UNTAB"}.get(name, name)
+        if name != "ESCAPE":  # the menu can go on copying
+            self.taking = None
         page = max(1, view.rows - 1)
         rows = {"UP": -1, "DOWN": 1, "TRIANGLE": -page, "CROSS": page}.get(name)
         if rows:

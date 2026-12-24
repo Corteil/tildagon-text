@@ -167,6 +167,70 @@ class AppTest(unittest.TestCase):
         key("Y", ctrl=True)
         self.assertEqual(app.message, "Nothing to redo")
 
+    def test_copy_cut_and_paste(self):
+        app = self.app
+        ctrl = lambda name: key(name, ctrl=True)
+        app._edit(Buffer("a\nb\nc\nd"))
+        ctrl("V")
+        self.assertEqual(app.message, "Nothing to paste")
+        ctrl("C")
+        ctrl("C")
+        self.assertEqual((app.clip, app.message, app.buffer.modified), (["a", "b"], "2 lines copied", False))
+        for n in range(3):
+            ctrl("C")
+        self.assertEqual((app.clip, app.message), (["a", "b", "c", "d"], "No more lines"))
+        key("DOWN")
+        key("UP")
+        ctrl("C")  # not straight away: starts again
+        self.assertEqual(app.clip, ["a"])
+        ctrl("X")
+        ctrl("X")
+        self.assertEqual((app.clip, app.buffer.lines), (["a", "b"], ["c", "d"]))
+        key("DOWN")
+        ctrl("V")
+        ctrl("V")
+        self.assertEqual(app.buffer.lines, ["c", "a", "b", "a", "b", "d"])
+        ctrl("Z")
+        self.assertEqual(app.buffer.lines, ["c", "a", "b", "d"])
+        app._edit(Buffer("other"))
+        ctrl("V")
+        self.assertEqual(app.buffer.lines, ["a", "b", "other"])
+
+    def test_cutting_past_the_end(self):
+        app = self.app
+        app._edit(Buffer("a\nb"))
+        key("DOWN")
+        key("X", ctrl=True)
+        key("X", ctrl=True)
+        self.assertEqual((app.buffer.lines, app.clip, app.message), (["a"], ["b"], "No more lines"))
+        key("UP")
+        key("X", ctrl=True)
+        key("UP")
+        key("X", ctrl=True)
+        self.assertEqual((app.buffer.lines, app.clip, app.message), ([""], ["a"], "Nothing to cut"))
+
+    def test_copying_from_the_menu(self):
+        app = self.app
+        app._edit(Buffer("a\nb\nc"))
+        for text in ("Copy line", "Copy next line", "Paste"):
+            key("ESCAPE")
+            pick(app, text)
+        self.assertEqual(app.buffer.lines, ["a", "b", "a", "b", "c"])
+        for text in ("Cut line",):
+            key("ESCAPE")
+            pick(app, text)
+        self.assertEqual(app.buffer.lines, ["a", "b", "b", "c"])
+
+    def test_holding_ctrl_x_cuts_one_line(self):
+        app = self.app
+        app._edit(Buffer("a\nb\nc"))
+        fake.emit(fake.Down(fake.Button("CTRL", "Keyboard")))
+        fake.emit(fake.Down(fake.Button("X", "Keyboard")))
+        for n in range(20):
+            fake.now[0] += 200
+            app.update(0)
+        self.assertEqual(app.buffer.lines, ["b", "c"])
+
     # ---- running ---------------------------------------------------------
 
     def finish(self):
