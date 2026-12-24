@@ -231,6 +231,58 @@ class AppTest(unittest.TestCase):
             app.update(0)
         self.assertEqual(app.buffer.lines, ["b", "c"])
 
+    def test_find_and_find_next(self):
+        app = self.app
+        app._edit(Buffer("cat\ndog\na Cat\nx y"))
+        at = lambda: (app.buffer.row, app.buffer.col, app.message)
+        key("ESCAPE")
+        self.assertNotIn("Find next", [i[0] for i in app.panel.items])
+        pick(app, "Find")
+        typed("cat\n")
+        self.assertEqual(at(), (0, 0, ""))
+        key("G", ctrl=True)
+        self.assertEqual(at(), (2, 2, ""))
+        key("F", ctrl=True)
+        self.assertIn("Enter: find cat", screen_words(app))
+        key("ENTER")
+        self.assertEqual(at(), (0, 0, "From the top"))
+        app.message = ""
+        key("ESCAPE")
+        pick(app, "Find next")
+        self.assertEqual(at(), (2, 2, ""))
+        key("F", ctrl=True)
+        typed(" y\n")  # the space counts
+        self.assertEqual(at(), (3, 1, ""))
+        key("G", ctrl=True)
+        self.assertEqual(at(), (3, 1, "No other match"))
+        key("F", ctrl=True)
+        typed("bird\n")
+        self.assertEqual(at(), (3, 1, "Not found"))
+        self.assertFalse(app.buffer.modified)
+
+    def test_find_next_with_nothing_to_find(self):
+        key("G", ctrl=True)
+        self.assertEqual(self.app.panel.title, "Find")
+        key("ENTER")
+        self.assertIsNone(self.app.panel)
+
+    def test_go_to_line(self):
+        app = self.app
+        app._edit(Buffer("\n".join("line %d" % n for n in range(1, 201))))
+        key("L", ctrl=True)
+        self.assertIn("Line, 1 to 200", screen_words(app))
+        typed("x\n")
+        self.assertEqual((app.message, app.buffer.row), ("Type a number", 0))
+        key("BACKSPACE")
+        typed("150\n")
+        self.assertEqual((app.panel, app.buffer.row), (None, 149))
+        settle(app)
+        self.assertIn("line 150", screen_words(app))
+        key("ESCAPE")
+        pick(app, "Go to line")
+        typed("999\n")
+        self.assertEqual(app.buffer.row, 199)
+
     # ---- running ---------------------------------------------------------
 
     def finish(self):

@@ -35,7 +35,8 @@ KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Dow
         "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
         "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
-        " (again: next too)", "Ctrl+V paste above", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
+        " (again: next too)", "Ctrl+V paste above",
+        "Ctrl+F find", "Ctrl+G find next", "Ctrl+L go to line", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
 
 
 def mono_ratio(ctx):
@@ -86,12 +87,14 @@ class Prompt:
     """A line to type. done(text) is called on Enter."""
     full = False
 
-    def __init__(self, title, text, done, back=None):
+    def __init__(self, title, text, done, back=None, strip=True, empty="OK"):
         self.title, self.text, self.done, self.back = title, text, done, back
+        self.strip = strip
+        self.empty = empty  # what Enter does while nothing is typed
 
     def key(self, name):
         if name == "ENTER":
-            self.done(self.text.strip())
+            self.done(self.text.strip() if self.strip else self.text)
         elif name in ("BACKSPACE", "LEFT"):
             self.text = self.text[:-1]
         elif len(name) == 1 and len(self.text) < 100:
@@ -99,7 +102,7 @@ class Prompt:
 
     def shown(self, rows, cols=PANEL_COLS):
         text = self.text[-(cols - 1):]
-        return [text, "", "Enter: OK", "Escape: back"][:rows], None, len(text)
+        return [text, "", "Enter: " + ("OK" if text else self.empty), "Escape: back"][:rows], None, len(text)
 
 
 class TildaTextApp(app.App):
@@ -119,6 +122,7 @@ class TildaTextApp(app.App):
         self.blink = False
         self.clip = []          # the lines copied or cut
         self.taking = None      # how the last copy or cut left things, while it can go on
+        self.sought = ""        # what was last looked for
         self.stale = False      # the badge's screen is behind the monitor
         self.program = None     # the last one run
         self.shown = None       # what of its output is on the screen
@@ -377,6 +381,48 @@ class TildaTextApp(app.App):
         self.view.want = None
         self._say_lines("pasted")
 
+    def find(self):
+        def done(text):
+            if text and text != self.sought:
+                self.sought = text
+                self._find(True)  # a match at the cursor counts
+            else:
+                self.find_next()
+        self.panel = Prompt("Find", "", done, strip=False,
+                            empty="find " + self.sought if self.sought else "back")
+
+    def find_next(self):
+        if self.sought:
+            self._find()
+        elif self.panel:
+            self._close_panel()
+        else:
+            self.find()
+
+    def _find(self, here=False):
+        self._close_panel()
+        b = self.buffer
+        before = b.row, b.col
+        found = b.find(self.sought, here)
+        if not found:
+            self._say("Not found")
+        elif before == (b.row, b.col) and not here:
+            self._say("No other match")
+        elif found == "top":
+            self._say("From the top")
+        self.taking = self.view.want = None
+
+    def go_to_line(self):
+        def done(text):
+            if text and not text.isdigit():
+                self._say("Type a number")
+                return
+            self._close_panel()
+            if text:
+                self.buffer.go_to(int(text))
+                self.taking = self.view.want = None
+        self.panel = Prompt("Line, 1 to %d" % len(self.buffer.lines), "", done, empty="back")
+
     def _say_lines(self, what):
         n = len(self.clip)
         self._say("%d line%s %s" % (n, "" if n == 1 else "s", what))
@@ -469,6 +515,10 @@ class TildaTextApp(app.App):
             ("Save", self.save), ("Save as", self.save_as), ("Open", self.open), ("New", self.new),
             ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
             ("Keys", lambda: self._list_keys()), ("Leave", self.leave)]
+        items.insert(1, ("Go to line", self.go_to_line))
+        if self.sought:
+            items.insert(1, ("Find next", self.find_next))
+        items.insert(1, ("Find", self.find))
         if self.clip:
             items.insert(1, ("Paste", self.paste))
         items.insert(1, ("Cut next line" if self._goes_on("cut") else "Cut line", self.cut))
@@ -586,6 +636,7 @@ class TildaTextApp(app.App):
             name = "y"
         action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file,
                   "c": self.copy, "x": self.cut, "v": self.paste,
+                  "f": self.find, "g": self.find_next, "l": self.go_to_line,
                   "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
                   "LEFT": b.home, "RIGHT": b.end}.get(name.lower() if len(name) == 1 else name)
         if action:

@@ -17,7 +17,7 @@ computer so far. A console comes next.
 
 | Key | Does |
 |---|---|
-| Escape, or badge C | Menu: Run, Output, Save, Undo, Redo, Copy line, Cut line, Paste, Save as, Open, New, Settings, Monitor, Keys, Leave |
+| Escape, or badge C | Menu: Run, Output, Save, Undo, Redo, Copy line, Cut line, Paste, Find, Find next, Go to line, Save as, Open, New, Settings, Monitor, Keys, Leave |
 | Arrows | Move |
 | Shift + Left / Right | Start / end of the line |
 | Shift + Up / Down, Triangle / Cross, badge A / D | Page up / down |
@@ -28,6 +28,9 @@ computer so far. A console comes next.
 | Ctrl + Y, Ctrl + Shift + Z | Redo |
 | Ctrl + C, Ctrl + X | Copy or cut the line. Again straight away: the next line too |
 | Ctrl + V | Paste the lines above this one |
+| Ctrl + F | Find, from the cursor on, then from the top. Capitals don't matter |
+| Ctrl + G | Find the next one |
+| Ctrl + L | Go to a line |
 | Ctrl + S, O, N | Save, Open, New |
 | Ctrl + Up / Down | Top / end of the file |
 | Badge F | Leave |

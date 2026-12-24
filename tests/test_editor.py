@@ -125,6 +125,22 @@ class UndoTest(unittest.TestCase):
 
 
 class BufferTest(unittest.TestCase):
+    def test_find(self):
+        b = Buffer("One one\ntwo\nphone")
+        go = lambda text, here=False: (b.find(text, here), b.row, b.col)
+        self.assertEqual(go("one", True), ("found", 0, 0))
+        self.assertEqual(go("one"), ("found", 0, 4))
+        self.assertEqual(go("ONE"), ("found", 2, 2))
+        self.assertEqual(go("one"), ("top", 0, 0))
+        self.assertEqual(go("zzz"), (None, 0, 0))
+        self.assertEqual(go("two"), ("found", 1, 0))
+        self.assertEqual(go("two"), ("top", 1, 0))  # the only one
+        b.row, b.col = 2, 5
+        self.assertEqual(go("phone"), ("top", 2, 0))  # before the cursor, on its line
+        for number, row in ((0, 0), (2, 1), (99, 2)):
+            b.go_to(number)
+            self.assertEqual((b.row, b.col), (row, 0))
+
     def test_random_editing(self):
         """The same as editing one long string, and every colour as if worked out afresh."""
         rnd = random.Random(1)

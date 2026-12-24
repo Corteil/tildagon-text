@@ -285,6 +285,24 @@ class Buffer:
         self.row = len(self.lines) - 1
         self.end()
 
+    def go_to(self, number):
+        """To the start of a line, counted from 1, or the nearest there is."""
+        self.row, self.col = max(1, min(number, len(self.lines))) - 1, 0
+
+    def find(self, text, here=False):
+        """Go to the next match after the cursor (`here`: or at it), then on from the top.
+        Capitals don't matter. "found", "top" if it went round, or None."""
+        text = text.lower()
+        lines, count = self.lines, len(self.lines)
+        for n in range(count + 1):  # the cursor's line comes twice: after it, then before it
+            row = (self.row + n) % count
+            col = lines[row].lower().find(text, 0 if n else self.col + (0 if here else 1))
+            if col >= 0:
+                went_round = self.row + n >= count
+                self.row, self.col = row, col
+                return "top" if went_round else "found"
+        return None
+
 
 class View:
     """A window of cols x rows characters on a Buffer, which follows the cursor."""
