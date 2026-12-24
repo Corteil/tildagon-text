@@ -223,6 +223,19 @@ class AppTest(unittest.TestCase):
                 self.check(app)
         self.assertGreater(Screen.made[0].moves, 100)
 
+    def test_badge_screen_waits_for_a_pause(self):
+        app = self.app
+        app._switch_monitor()
+        typed("abc")
+        self.assertFalse(app.update(0))
+        fake.now[0] += 400
+        self.assertTrue(app.update(0))
+        self.assertFalse(app.update(0))
+
+    def test_letters_the_monitor_does_not_have(self):
+        cells = monitor.build(("text", "", ((0, "a\u00e9\t\u4e2d~" + "x" * 90, 0),), 0))
+        self.assertEqual((len(cells), bytes(cells[:10:2])), (160, b"a?>?~"))
+
     def test_little_is_sent_for_a_key(self):
         app = self.app
         with open(self.dir.name + "/a.py", "w") as f:

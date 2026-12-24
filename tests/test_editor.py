@@ -161,7 +161,8 @@ class FilesTest(unittest.TestCase):
             f.write(data)
 
     def test_unchanged_text_is_written_back_the_same(self):
-        for data in (b"", b"a", b"a\n", b"a\r\nb\r\n", b"a\r\nb\n", b"\n\n", "caf\u00e9\t\n".encode(), b"a\rb"):
+        for data in (b"", b"a", b"a\n", b"a\r\nb\r\n", b"a\r\nb\n", b"\n\n", "caf\u00e9\t\n".encode(), b"a\rb",
+                     b"some words\n" * 2000):
             self.raw(data)
             b = Buffer(files.read(self.path), self.path)
             files.write(self.path, b.lines, b.eol)

@@ -33,6 +33,7 @@ class Buffer:
         self.quotes = [None] * len(self.lines)
         self.known = 1
         self._pieces = {}
+        self.cuts = {}  # the monitor's: rows as last worked out
 
     def name(self):
         return self.path.rsplit("/", 1)[-1] if self.path else "new file"

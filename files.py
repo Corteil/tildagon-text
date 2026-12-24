@@ -1,6 +1,7 @@
 """Folders, and reading and writing text files without losing any."""
 import os
 
+PIECE = 4096   # bytes written at a time
 MOST = 100000  # bytes; bigger files are refused rather than filling the memory
 
 
@@ -30,8 +31,12 @@ def parent(path):
 def listing(folder):
     """(folders, files) in a folder, by name."""
     folders, names = [], []
-    for name in os.listdir(folder):
-        (folders if is_dir(join(folder, name)) else names).append(name)
+    if hasattr(os, "ilistdir"):  # the badge: far quicker than asking about each one
+        for entry in os.ilistdir(folder):
+            (folders if entry[1] == 0x4000 else names).append(entry[0])
+    else:
+        for name in os.listdir(folder):
+            (folders if is_dir(join(folder, name)) else names).append(name)
     return sorted(folders), sorted(names)
 
 
@@ -53,13 +58,19 @@ def write(path, lines, eol="\n"):
     """Write beside the old file first and only then replace it, so that a full or
     removed card can't lose what was there."""
     spare = path + ".new"
-    size, eol = 0, eol.encode()
+    size, eol, waiting = 0, eol.encode(), bytearray()
     try:
         with open(spare, "wb") as f:
             for i, line in enumerate(lines):
-                data = (eol if i else b"") + line.encode()
-                f.write(data)
-                size += len(data)
+                if i:
+                    waiting.extend(eol)
+                waiting.extend(line.encode())
+                if len(waiting) >= PIECE:
+                    f.write(waiting)
+                    size += len(waiting)
+                    waiting = bytearray()
+            f.write(waiting)
+            size += len(waiting)
         if os.stat(spare)[6] != size:
             raise OSError("not all of it was written")
     except OSError:

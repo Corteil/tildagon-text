@@ -21,6 +21,7 @@ LEFT, WIDTH = -92, 184
 STYLES = ("COLOUR", "GREEN", "AMBER", "WHITE")
 DEFAULTS = {"size": "MEDIUM", "numbers": "ON", "monitor": "OFF", "style": "COLOUR"}
 BLINK_MS, MESSAGE_MS = 500, 4000
+PAUSE_MS = 300  # with a monitor, the badge's own screen waits for a pause in the typing
 REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "TRIANGLE", "CROSS")
 REPEAT_AFTER, REPEAT_EVERY = 450, 70
 PANEL_ROWS, PANEL_COLS = 8, 21
@@ -109,6 +110,7 @@ class TildaTextApp(app.App):
         self.changed = True     # something to show is different
         self.blink_from = time.ticks_ms()
         self.blink = False
+        self.stale = False      # the badge's screen is behind the monitor
         self._edit(Buffer())
         eventbus.on(ButtonDownEvent, self._down, self)
         eventbus.on(ButtonUpEvent, self._up, self)
@@ -473,6 +475,10 @@ class TildaTextApp(app.App):
                 if changed:
                     self._show_monitor()
                 self.monitor.pump()
+                self.stale = self.stale or changed
+                draw = self.stale and time.ticks_diff(now, self.blink_from) >= PAUSE_MS
+                if draw:
+                    self.stale = False
             except Exception as e:  # unplugged: carry on with the badge's screen
                 self._lost_monitor(e)
                 self.changed, draw = True, True

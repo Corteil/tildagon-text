@@ -13,14 +13,36 @@ KINDS = (0x0F, 0x06, 0x0A, 0x08, 0x0B)  # plain, keyword, string, comment, numbe
 TEXT_ROWS = ROWS - 2                    # between the bars at the top and bottom
 
 
-def _fill(cells, at, text, colour):
-    for c in text:
-        if at >= COLS * 2:
-            break
-        code = 62 if c == "\t" else ord(c)
-        cells[at] = code if 32 <= code < 127 else 63
-        cells[at + 1] = colour
+try:
+    from micropython import viper
+except ImportError:  # on a computer, for the tests
+    def viper(f):
+        return f
+    ptr8 = memoryview
+
+
+@viper
+def _put(cells, at: int, text, n: int, colour: int):
+    to, chars = ptr8(cells), ptr8(text)
+    i = 0
+    while i < n:
+        c = chars[i]
+        if c == 9:
+            c = 62  # a tab shows as >
+        elif c < 32 or c > 126:
+            c = 63  # not in the font: ?
+        to[at] = c
+        to[at + 1] = colour
         at += 2
+        i += 1
+
+
+def _fill(cells, at, text, colour):
+    text = text[:COLS - at // 2]
+    data = text.encode()
+    if len(data) != len(text):  # letters that take more than one byte
+        data = bytes([min(ord(c), 127) for c in text])
+    _put(cells, at, data, len(data), colour)
 
 
 def bar(text, colour=BAR):
@@ -143,8 +165,14 @@ def layout(buffer, view, gutter, title, status, panel=None):
         if gutter and (not buffer.wrap or start == 0):
             number = str(line + 1)
             number = " " * (gutter - 1 - len(number)) + number
-        pieces = buffer.pieces(buffer.lines[line], buffer.quote_at(line))
-        rows.append(("text", number, tuple(cut(pieces, start, end)), gutter))
+        text, quote = buffer.lines[line], buffer.quote_at(line)
+        key = (text, quote, start, end)
+        pieces = buffer.cuts.get(key)
+        if pieces is None:
+            if len(buffer.cuts) >= 80:
+                buffer.cuts.clear()
+            pieces = buffer.cuts[key] = tuple(cut(buffer.pieces(text, quote), start, end))
+        rows.append(("text", number, pieces, gutter))
     rows.append(bar(status))
     cursor = (cursor[0] + 1, cursor[1] + gutter) if cursor else None
     if panel:
