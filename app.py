@@ -24,7 +24,9 @@ STYLES = ("COLOUR", "GREEN", "AMBER", "WHITE")
 DEFAULTS = {"size": "MEDIUM", "numbers": "ON", "monitor": "OFF", "style": "COLOUR"}
 BLINK_MS, MESSAGE_MS = 500, 4000
 PAUSE_MS = 300  # with a monitor, the badge's own screen waits for a pause in the typing
-REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "TRIANGLE", "CROSS")
+REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "DELETE", "TRIANGLE", "CROSS")
+PAGES = {"PAGEUP": "TRIANGLE", "PAGEDOWN": "CROSS"}  # a USB keyboard has keys for them
+WHEEL_LINES = 3
 REPEAT_AFTER, REPEAT_EVERY = 450, 70
 PANEL_ROWS, PANEL_COLS = 8, 21
 OUTPUT_MS = 200  # a printing program is shown this often
@@ -677,16 +679,19 @@ class TildaTextApp(app.App):
             self.fn = False
         elif name == "SOLDERPARTY":
             self.logo = False
-        elif self.held and self.held_name == name:
+        elif self.held and self.held_name == PAGES.get(name, name):
             self.held = None
 
     def _down(self, event):
         button = event.button
         self.held = None
+        if button.find_parent_in_group("Mouse") is not None:
+            self._mouse(button)
+            return
         if button.find_parent_in_group("Keyboard") is None:
             self._badge_button(button)
             return
-        name = button.name
+        name = PAGES.get(button.name, button.name)
         if name == "SHIFT":  # sent just before the key it goes with
             self.shift = True
             return
@@ -713,6 +718,19 @@ class TildaTextApp(app.App):
         if name in REPEAT:
             self.held = (name, shift, ctrl)
             self.repeat_at = time.ticks_add(time.ticks_ms(), REPEAT_AFTER)
+
+    def _mouse(self, button):
+        """The wheel moves the cursor; a click picks in a menu; the right button is Escape."""
+        if BUTTON_TYPES["CANCEL"] in button:
+            self._do_key("ESCAPE")
+        elif BUTTON_TYPES["CONFIRM"] in button:
+            if self.panel:
+                self._do_key("ENTER")
+        else:
+            for name in ("UP", "DOWN"):
+                if BUTTON_TYPES[name] in button:
+                    for _ in range(1 if self.panel and not self.panel.full else WHEEL_LINES):
+                        self._do_key(name)
 
     def _badge_button(self, button):
         for name in ("CANCEL", "CONFIRM", "UP", "DOWN", "LEFT", "RIGHT"):

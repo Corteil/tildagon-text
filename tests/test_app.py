@@ -727,6 +727,44 @@ __app_export__ = Mine
         key("SPACE")
         self.assertEqual(app.buffer.lines[0], " ab")
 
+    def test_usb_keyboard_keys(self):
+        app = self.app
+        app._edit(Buffer("abc\n" * 40))
+        key("END")
+        self.assertEqual(app.buffer.col, 3)
+        key("HOME")
+        key("DELETE")
+        self.assertEqual(app.buffer.lines[0], "bc")
+        key("PAGEDOWN")
+        row = app.buffer.row
+        self.assertGreater(row, 3)
+        fake.emit(fake.Down(fake.Button("PAGEUP", "Keyboard")))
+        self.assertEqual((app.buffer.row, app.held[0]), (0, "TRIANGLE"))
+        fake.emit(fake.Up(fake.Button("PAGEUP", "Keyboard")))
+        self.assertIsNone(app.held)
+
+    def test_mouse(self):
+        app = self.app
+        app._edit(Buffer("abc\n" * 40))
+
+        def mouse(name, parent):
+            button = fake.Button(name, "Mouse", fake.TYPES[parent])
+            fake.emit(fake.Down(button))
+            fake.emit(fake.Up(button))
+
+        mouse("WHEELDOWN", "DOWN")
+        self.assertEqual(app.buffer.row, 3)
+        mouse("WHEELUP", "UP")
+        mouse("CLICK", "CONFIRM")
+        self.assertEqual((app.buffer.row, app.panel), (0, None))
+        mouse("RCLICK", "CANCEL")  # the menu, not leaving
+        self.assertIsNotNone(app.panel)
+        at = app.panel.at
+        mouse("WHEELDOWN", "DOWN")
+        self.assertEqual(app.panel.at, at + 1)
+        mouse("RCLICK", "CANCEL")
+        self.assertIsNone(app.panel)
+
     def test_logo_with_the_arrows(self):
         app = self.app
         app._edit(Buffer("\n".join("line %d" % n for n in range(100))))

@@ -40,6 +40,8 @@
    - The shape keys and the logo key (held, with the arrows), with the driver from pull request 5. Do three keys
      together arrive, as in logo + Shift + Up? Fn with Space, Escape or a shape must only change the lights.
    - The menu and its File and Edit pages with the badge's buttons alone.
+   - A USB keyboard and mouse, with the `usbhost` firmware and its USB keyboard app: Home, End, Page Up and Down,
+     Delete, £ in the UK layout, the raspberry key as the logo key, the wheel, both mouse buttons.
 
 ## MicroPython for Linux
 
