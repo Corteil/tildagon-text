@@ -58,9 +58,9 @@ On the monitor the mouse also has a pointer, a highlighted character. Click in t
 on a menu line to pick it, beside a menu to go back, or on the bottom line to do what it says (as in
 "Escape: menu"). Typing hides the pointer until the mouse moves. The badge's own screen has none.
 
-Drag to select text, past the top, bottom or side to scroll.
+Drag to select text, past the top, bottom or side to scroll. Double click to select a word.
 
-With text selected, by dragging or with Shift + arrows, typing or Paste replaces it, Backspace or Delete
+With text selected, with the mouse or with Shift + arrows, typing or Paste replaces it, Backspace or Delete
 removes it, Copy and Cut take just that, and Tab or Shift + Tab moves its lines in or out. An arrow key or a
 click lets it go. With nothing selected, Copy and Cut take whole lines.
 

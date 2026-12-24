@@ -1,5 +1,5 @@
 """The text being edited, and how it is laid out in rows. No badge imports."""
-from .highlight import PLAIN, highlight
+from .highlight import PLAIN, _word, highlight
 
 INDENT = 4
 STEPS = 100      # changes that can be undone
@@ -10,6 +10,13 @@ WRAPPED = ("txt", "md", "")  # prose: these wrap at words, everything else scrol
 def _extension(path):
     name = (path or "").rsplit("/", 1)[-1]
     return name.rsplit(".", 1)[1].lower() if "." in name else ""
+
+
+def _kind(char):
+    """What a double click takes together: 0 words and names, 1 spaces, 2 signs."""
+    if char.isspace():
+        return 1
+    return 0 if _word(char) else 2
 
 
 class _Step:
@@ -172,6 +179,19 @@ class Buffer:
         if row == last:
             return [self.lines[row][col:end]]
         return [self.lines[row][col:]] + self.lines[row + 1:last] + [self.lines[last][:end]]
+
+    def select_word(self):
+        """Select the word at the cursor, or the run of spaces or of signs. False at a line's end."""
+        line = self.lines[self.row]
+        if self.col >= len(line):
+            return False
+        kind, a, b = _kind(line[self.col]), self.col, self.col + 1
+        while a and _kind(line[a - 1]) == kind:
+            a -= 1
+        while b < len(line) and _kind(line[b]) == kind:
+            b += 1
+        self.anchor, self.col = (self.row, a), b
+        return True
 
     def replace(self, lines):
         """Put lines, as selected() gives them, in place of the selection, or in at the cursor."""

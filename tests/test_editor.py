@@ -87,6 +87,17 @@ class UndoTest(unittest.TestCase):
             b.redo()
             self.assertEqual("\n".join(b.lines), after)
 
+    def test_selecting_a_word(self):
+        b = Buffer("my_name2 = caf\u00e9(x)==  1", "/a.py")
+        for col, want in ((0, "my_name2"), (4, "my_name2"), (7, "my_name2"), (8, " "), (9, "="), (12, "caf\u00e9"),
+                          (15, "("), (16, "x"), (18, ")=="), (21, "  "), (22, "1")):
+            b.col, b.anchor = col, None
+            self.assertTrue(b.select_word())
+            self.assertEqual(b.selected(), [want], col)
+        b.col, b.anchor = len(b.lines[0]), None
+        self.assertFalse(b.select_word())
+        self.assertIsNone(b.selection())
+
     def test_indenting_a_selection(self):
         b = Buffer("a\n\n  b\nc", "/a.py")
         b.anchor, b.row, b.col = (0, 1), 3, 0  # nothing of the last line

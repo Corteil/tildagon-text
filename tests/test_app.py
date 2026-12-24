@@ -896,6 +896,39 @@ __app_export__ = Mine
         settle(app)
         self.assertEqual((b.selection(), self.picked_out()), (None, []))
 
+    def test_double_click_selects_a_word(self):
+        app = self.app
+        b, g = self.start("one two_2(x)\n\nthree")
+
+        def clicks(row, col, wait=100, move=0, then=None):
+            fake.now[0] += 1000
+            self.pointing(row, col)
+            fake.click()
+            if then:
+                then()
+            fake.now[0] += wait
+            fake.emit(fake.Mouse(move, 0))
+            fake.hold(True)
+            fake.emit(fake.Mouse(20, 0, 1))  # it moves a little while down
+            fake.emit(fake.Mouse())
+            fake.hold(False)
+            settle(app)
+            return b.selection() and b.selected()
+        self.assertEqual(clicks(1, g + 5), ["two_2"])
+        self.assertEqual(self.picked_out(), ["two_2"])
+        self.assertEqual(clicks(1, g + 5, move=16), ["two_2"])
+        self.assertNotEqual(clicks(1, g + 5, wait=600), ["two_2"])      # too slow
+        self.assertNotEqual(clicks(1, g + 1, move=80), ["two_2"])       # somewhere else
+        self.assertNotEqual(clicks(1, g + 5, then=lambda: key("LEFT")), ["two_2"])
+        self.assertIsNone(clicks(2, g + 3))   # an empty line
+        self.assertIsNone(clicks(1, g + 40))  # past the end
+        self.assertEqual(clicks(3, g + 2), ["three"])
+        fake.click()  # a third is a click
+        self.assertIsNone(b.selection())
+        clicks(3, g + 2)
+        key("x")
+        self.assertEqual(b.lines[2], "x")
+
     def test_a_click_that_hardly_moves_selects_nothing(self):
         app = self.app
         b, g = self.start("one two")

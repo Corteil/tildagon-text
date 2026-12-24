@@ -31,6 +31,7 @@ PAUSE_MS = 300  # with a monitor, the badge's own screen waits for a pause in th
 REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "DELETE", "TRIANGLE", "CROSS")
 PAGES = {"PAGEUP": "TRIANGLE", "PAGEDOWN": "CROSS"}  # a USB keyboard has keys for them
 WHEEL_LINES = 3
+DOUBLE_MS = 400  # two clicks closer than this are a double click
 DRAG_MS = 80     # dragging at the edge of the text scrolls this often
 MOUSE_STEPS = 2  # of the mouse to a pixel of the monitor: across it in 1280
 REPEAT_AFTER, REPEAT_EVERY = 450, 70
@@ -145,6 +146,7 @@ class TildaTextApp(app.App):
         self.clip = []          # the lines copied or cut
         self.clip_part = False  # they were a selection, so not whole lines
         self.drag = None        # (row, col) where the mouse button went down in the text, while it is
+        self.clicked = None     # (when, row, col) of the last click in the text, for a double click
         self.drag_at = 0        # when dragging at the edge last scrolled
         self.taking = None      # how the last copy or cut left things, while it can go on
         self.sought = ""        # what was last looked for
@@ -737,7 +739,7 @@ class TildaTextApp(app.App):
             self._badge_button(button)
             return
         if self.monitor:
-            self.drag = None
+            self.drag = self.clicked = None
             self.monitor.pointer = None  # out of the way of the typing, until the mouse moves
         name = PAGES.get(button.name, button.name)
         if name == "SHIFT":  # sent just before the key it goes with
@@ -818,6 +820,7 @@ class TildaTextApp(app.App):
         self._show_pointer()
         row, col = self.monitor.pointer
         page = self.panel
+        last, self.clicked = self.clicked, None
         if row == ROWS - 1 and (not page or page.full):  # the bottom line says what a key does: do that
             if not page or "Escape" in page.status():
                 self._do_key("ESCAPE")
@@ -828,7 +831,12 @@ class TildaTextApp(app.App):
                 b = self.buffer
                 self.taking = b.anchor = None
                 self.view.click(row - 1, col - self.gutter)
-                self.drag = (b.row, b.col)
+                now = time.ticks_ms()
+                if (last and time.ticks_diff(now, last[0]) < DOUBLE_MS and row == last[1]
+                        and abs(col - last[2]) <= 1 and b.select_word()):
+                    self.drag = None  # a shake of the hand must not lose the word
+                else:
+                    self.drag, self.clicked = (b.row, b.col), (now, row, col)
                 self.changed = True
         elif isinstance(page, Menu) and self.monitor.box and not self.changed:  # the menu on the screen
             top, left, wide, lines = self.monitor.box

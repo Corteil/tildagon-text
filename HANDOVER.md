@@ -46,6 +46,7 @@
      it shows well in each colour style. Clicks in the text, menus, the output page and the bottom line.
    - Dragging to select: whether it keeps up, the scrolling speed past an edge (`DRAG_MS`), the colour (`SELECTED` in
      `monitor.py`) in each style, and copy, cut and paste of part of a line.
+   - Double click to select a word: whether `DOUBLE_MS` in `app.py` is long enough for a comfortable one.
    - Shift + arrows to select, held down too, on both screens, from both keyboards; and how the selection looks on the
      badge's screen.
 
