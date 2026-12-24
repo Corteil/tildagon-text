@@ -34,8 +34,12 @@ _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 
 SHIFTED = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
            "BACKSPACE": "DELETE", "TAB": "UNTAB"}
+SHAPES = ("SQUARE", "CIRCLE", "CLOUD", "DIAMOND")
 KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
-        "Shift+Backspace:", " delete forwards", "Tab: finish a word", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
+        "Shift+Backspace:", " delete forwards", "Tab: finish a word", "Tab, Shift+Tab:", " indent", "Square: run", " Shift: output",
+        "Circle: console", " Shift: clear it", "Cloud: save", " Shift: open",
+        "Diamond: find next", " Shift: find", "Triangle/Cross:", " page up/down", " Shift: top/end",
+        "Ctrl+R run",
         "Ctrl+K console", "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
         " (again: next too)", "Ctrl+V paste above",
@@ -117,7 +121,7 @@ class TildaTextApp(app.App):
         self.monitor = None
         self.message, self.message_at = "", 0
         self.folder = "/sdcard" if files.is_dir("/sdcard") else "/"
-        self.shift = self.ctrl = False
+        self.shift = self.ctrl = self.fn = False
         self.held = None        # (key, shift, ctrl) being held, to repeat it
         self.repeat_at = 0
         self.changed = True     # something to show is different
@@ -209,7 +213,7 @@ class TildaTextApp(app.App):
         if self._is_running_app(event.app):  # left with F: stop it, so Run starts it afresh
             eventbus.emit(RequestStopAppEvent(event.app))
         elif event.app is self:
-            self.held, self.shift, self.ctrl = None, False, False
+            self.held, self.shift, self.ctrl, self.fn = None, False, False, False
             self._close_monitor()
 
     def _pushed(self, event):
@@ -217,7 +221,7 @@ class TildaTextApp(app.App):
             self._back_in_front()
 
     def _back_in_front(self):
-        self.held, self.shift, self.ctrl = None, False, False
+        self.held, self.shift, self.ctrl, self.fn = None, False, False, False
         self.pressed.clear()
         self.changed = True
         if self.options["monitor"] == "ON":
@@ -528,9 +532,18 @@ class TildaTextApp(app.App):
         self.program = self.console = None
 
     def clear_console(self):
+        if not self.program:
+            self._say("Nothing to clear")
+            return
+        if self.program.running():
+            self._say("Still running")
+            return
+        again = self.panel is self.console
         self._close_panel()
         self._forget()
         gc.collect()
+        if again:
+            self.show_console()
         self._say("Console cleared")
 
     def _leave_output(self):
@@ -652,6 +665,8 @@ class TildaTextApp(app.App):
             self.shift = False
         elif name in ("CTRL", "LCTRL"):
             self.ctrl = False
+        elif name == "FN":
+            self.fn = False
         elif self.held and self.held[0] == name:
             self.held = None
 
@@ -668,6 +683,13 @@ class TildaTextApp(app.App):
         if name in ("CTRL", "LCTRL"):
             self.ctrl = True
             return
+        if name == "FN":
+            self.fn = True
+            return
+        if name in ("LSHIFT", "RSHIFT"):  # held; the SHIFT above is what counts
+            return
+        if self.fn and name in SHAPES + ("TRIANGLE", "CROSS"):
+            return  # sets the keyboard's lights
         shift, self.shift = self.shift, False
         self._do_key(name, shift, self.ctrl)
         if name in REPEAT:
@@ -705,7 +727,9 @@ class TildaTextApp(app.App):
         elif len(name) == 1 and "A" <= name <= "Z" and not shift:
             name = name.lower()
         try:
-            if self.panel:
+            if name in SHAPES and not ctrl and self._shape_key(name, shift):
+                pass
+            elif self.panel:
                 if name == "ESCAPE":
                     (self.panel.back or self._close_panel)()
                 elif ctrl and self.panel.full and name.lower() in ("r", "k"):
@@ -726,6 +750,35 @@ class TildaTextApp(app.App):
             print("tildatext:", repr(e))
             self._say("Error: %s" % (str(e) or repr(e)))
 
+    def _shape_key(self, name, shift):
+        """Shortcuts. False for a menu or a prompt, which have no use for them."""
+        page = self.panel
+        if page and not page.full:
+            return False
+        if name in ("SQUARE", "CIRCLE"):  # these go between the editor, the output and the console
+            here = None if not page else "CIRCLE" if page is self.console else "SQUARE"
+            if name == "CIRCLE" and shift:
+                self.clear_console()
+            elif here == name:
+                self._close_panel()
+                if self.program.running():
+                    self._say("Still running")
+            elif name == "CIRCLE":
+                self.show_console()
+            elif not shift:
+                self.run_file()
+            elif self.program and self.program.path:
+                self.show_output()
+            else:
+                self._say("Nothing run yet")
+        elif page:
+            return False
+        elif name == "CLOUD":
+            self.open() if shift else self.save()
+        else:
+            self.find() if shift else self.find_next()
+        return True
+
     def _ctrl_key(self, name):
         b = self.buffer
         if name == "Z":  # with shift
@@ -743,6 +796,10 @@ class TildaTextApp(app.App):
 
     def _edit_key(self, name, shift):
         b, view = self.buffer, self.view
+        if shift and name in ("TRIANGLE", "CROSS"):
+            view.want = self.taking = None
+            b.first() if name == "TRIANGLE" else b.last()
+            return
         if shift:
             name = SHIFTED.get(name, name)
         if name != "ESCAPE":  # the menu can go on copying

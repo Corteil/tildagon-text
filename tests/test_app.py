@@ -662,6 +662,104 @@ __app_export__ = Mine
         key("C", ctrl=True)
         self.assertEqual(self.app.panel.text, "")
 
+    def test_shape_keys(self):
+        app = self.app
+        self.write_and_run("print('ran')\ncat = 1")
+        key("SQUARE")  # the page's own key goes back
+        self.assertIsNone(app.panel)
+        key("CIRCLE")
+        self.assertEqual(self.console("cat")[-3:], [">>> cat", "1", ">>>  "])
+        key("SQUARE", shift=True)
+        self.assertIn("p.py finished", screen_words(app))
+        key("CIRCLE")
+        self.assertIs(app.panel, app.console)
+        old = app.program
+        key("SQUARE")
+        self.finish()
+        self.assertIsNot(app.program, old)
+        self.assertEqual(app.panel.title(), "p.py finished")
+        key("SQUARE", shift=True)
+        self.assertIsNone(app.panel)
+        key("CIRCLE")
+        key("CIRCLE")
+        self.assertIsNone(app.panel)
+        key("DIAMOND")  # nothing to find yet
+        typed("cat\n")
+        self.assertEqual(app.buffer.row, 1)
+        key("DIAMOND")
+        self.assertEqual(app.message, "No other match")
+        key("DIAMOND", shift=True)
+        self.assertEqual(app.panel.title, "Find")
+        key("SQUARE")  # not in a prompt
+        self.assertEqual((app.panel.title, app.panel.text), ("Find", ""))
+        key("ESCAPE")
+        key("TRIANGLE", shift=True)
+        self.assertEqual(app.buffer.row, 0)
+        key("CROSS", shift=True)
+        self.assertEqual((app.buffer.row, app.buffer.col), (1, 7))
+        typed("0")
+        key("CLOUD")
+        self.assertEqual(self.content("p.py"), "print('ran')\ncat = 10")
+        key("CLOUD", shift=True)
+        self.assertFalse(app.panel.full)
+        self.assertIn("p.py", [i[0] for i in app.panel.items])
+
+    def test_fn_with_a_shape_only_sets_the_lights(self):
+        app = self.app
+        app._edit(Buffer("\n".join("abcdefghijklmnopq")))
+        app.buffer.path = self.dir.name + "/x.py"
+        fake.emit(fake.Down(fake.Button("FN", "Keyboard")))
+        for name in ("SQUARE", "CIRCLE", "CLOUD", "DIAMOND", "CROSS"):
+            key(name)
+        self.assertEqual((app.panel, app.program, app.buffer.row, app.message), (None, None, 0, ""))
+        fake.emit(fake.Up(fake.Button("FN", "Keyboard")))
+        key("CIRCLE")
+        self.assertIsNotNone(app.panel)
+
+    def test_shift_does_not_lose_the_place(self):
+        app = self.app
+        self.write_and_run("for i in range(60): print('row', i)")
+        key("CIRCLE")
+        app.panel.rows(20, 8)
+        key("UP", shift=True)
+        app.panel.rows(20, 8)
+        self.assertEqual(app.panel.up, 7)
+        key("UP", shift=True)
+        self.assertEqual(app.panel.up, 14)
+
+    def test_shape_keys_before_any_run(self):
+        app = self.app
+        key("SQUARE", shift=True)
+        self.assertEqual((app.message, app.panel), ("Nothing run yet", None))
+        key("CIRCLE", shift=True)
+        self.assertEqual((app.message, app.panel), ("Nothing to clear", None))
+        key("CIRCLE")
+        self.console("x = 5")
+        key("CIRCLE", shift=True)
+        self.assertEqual((app.message, app.panel), ("Console cleared", app.console))
+        self.assertIn("NameError", " ".join(self.console("x")))
+        key("CIRCLE")
+        key("SQUARE", shift=True)
+        self.assertEqual(app.message, "Nothing run yet")
+
+    def test_shape_keys_leave_a_program_running(self):
+        app = self.app
+        self.write_and_run("input('wait')")
+        key("SQUARE")
+        self.assertEqual((app.panel, app.message, app.program.running()), (None, "Still running", True))
+        p = app.program
+        key("CIRCLE", shift=True)
+        self.assertEqual((app.program, app.message), (p, "Still running"))  # not forgotten
+        key("SQUARE")
+        self.assertTrue(app.panel.full)
+        self.assertIs(app.program, p)
+        key("CIRCLE")
+        self.assertEqual((app.message, app.panel.title()), ("Still running", "p.py running"))
+        key("ESCAPE")
+        p.asking = False
+        self.finish()
+        self.assertEqual(p.state, "stopped")
+
     # ---- the monitor -----------------------------------------------------
 
     def test_monitor_is_off_until_asked_for(self):

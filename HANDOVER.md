@@ -37,6 +37,7 @@
    - The console (Ctrl+K): a line, a block, an error, `input()`, Escape on `time.sleep(100)`. How long a short
      line takes to answer, and the free memory after many lines.
    - Tab: how long it takes in a long file, and with an object from the last run.
+   - The shape keys, with the driver from pull request 5.
    - The menu and its File and Edit pages with the badge's buttons alone.
 
 ## MicroPython for Linux

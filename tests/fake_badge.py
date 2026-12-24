@@ -188,10 +188,12 @@ def key(name, shift=False, ctrl=False):
     if ctrl:
         emit(Down(kbd("LCTRL")))
     if shift:
+        emit(Down(kbd("LSHIFT")))
         emit(Down(kbd("SHIFT")))
     emit(Down(kbd(name)))
     if shift:
         emit(Up(kbd("SHIFT")))
+        emit(Up(kbd("LSHIFT")))
     emit(Up(kbd(name)))
     if ctrl:
         emit(Up(kbd("LCTRL")))

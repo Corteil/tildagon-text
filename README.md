@@ -24,6 +24,11 @@ been tested on a computer so far.
 | Shift + Left / Right | Start / end of the line |
 | Shift + Up / Down, Triangle / Cross, badge A / D | Page up / down |
 | Shift + Backspace | Delete forwards |
+| Square, Shift + Square | Run, show the output again |
+| Circle, Shift + Circle | Console, clear it |
+| Cloud, Shift + Cloud | Save, Open |
+| Diamond, Shift + Diamond | Find next, Find |
+| Shift + Triangle / Cross | Top / end of the file |
 | Tab after a word | Finish it, or list what it could be |
 | Tab, Shift + Tab | Indent, and back |
 | Ctrl + R | Run |
@@ -54,6 +59,9 @@ the arrows and page keys scroll back through the last 300 lines. After an error,
 - `asyncio` only works in a badge app: the badge has one list of tasks, which a plain program would take over.
 - A plain program should leave the screen alone: the editor is drawing on it.
 - What an imported module prints goes to USB, not to the output page.
+
+Square and Circle work on the output page and in the console too. The key that opened a page also goes back
+from it, and leaves a running program going. Fn with a shape sets the keyboard's lights.
 
 ## Finishing words
 
