@@ -1,21 +1,24 @@
-# Handover: TildaText (23 December 2026)
-
-A planned text and Python editor for the Tildagon, using the Keebdexpansion keyboard, with
-an optional monitor on the HDMI hexpansion. **On hold.**
-[Design](https://claude.ai/artifact/8DSuyHEVqHs5wAhtLJG4rQ).
+# Handover: TildaText (24 December 2026)
 
 ## State
 
-- Only the first step exists: a speed test for drawing highlighted code (see the
-  [README](README.md) for running it). `python3 tests/test_highlight.py` covers the
-  highlighter on a computer.
-- No badge timings are recorded here.
+- Editing, highlighting, files, menus and the optional monitor are written and pass the computer
+  tests. **Not run on a badge yet.**
+- The drawing speed test was the first version of `app.py` (commit `6cbe07b`). No times were recorded.
 
-## When picking it up
+## Files
 
-1. Run the speed test on the badge, with the HDMI mirror off and on, and record the times:
-   they decide how much can be drawn.
-2. For the monitor screen, the plan is the HDMI hexpansion's 80×30 text mode, being tested
-   on [HDMI-hextension](https://github.com/Corteil/tildagon-HDMI-hextension)'s
-   `feature/text-mode-test` branch (`firmware/text-test/badge/textmode.py`). It has not run
-   on hardware yet.
+| File | Has |
+|---|---|
+| `editor.py` | `Buffer` (text, cursor, colours) and `View` (wrapping, scrolling). No badge imports |
+| `highlight.py` | Splits a line of Python into coloured pieces |
+| `files.py` | Folders, opening, safe saving |
+| `monitor.py` | The 80×30 screen: sends only the characters that changed |
+| `app.py` | Keys, menus, the badge's screen, switching the monitor |
+
+## Next
+
+1. On the badge: time drawing and typing, with the monitor off and on; save to flash and to SD.
+2. Run the file, show its output, and jump to the line an error names.
+3. A `>>>` console.
+4. Find, copy and paste, undo.

@@ -1,119 +1,572 @@
-"""TildaText, step 1: how fast can the badge draw highlighted code?
+"""TildaText: a text and Python editor for the Tildagon, typed on the Keebdexpansion.
 
-C (confirm) changes the mode, F (cancel) leaves. Times are printed to USB too.
+Shows on the badge, or on a monitor through the HDMI hexpansion's text mode.
 """
+import asyncio
 import time
 
 import app
-from events.input import BUTTON_TYPES, ButtonDownEvent
+from events.input import BUTTON_TYPES, ButtonDownEvent, ButtonUpEvent
 from system.eventbus import eventbus
+from system.scheduler.events import RequestForegroundPopEvent, RequestForegroundPushEvent
 
-from .highlight import highlight
+from . import files
+from .editor import Buffer, View, cut
 
-CODE = '''import time
-
-def blink(led, n=10):
-    """Flash the light."""
-    for i in range(n):
-        led.on()  # on
-        time.sleep(0.5)
-    return "done", n
-print(blink(None))'''.split("\n")
-
-COLOURS = ((0.9, 0.9, 0.9), (1.0, 0.6, 0.2), (0.4, 1.0, 0.4), (0.5, 0.5, 0.5),
-           (0.4, 0.8, 1.0))
-MODES = ("blank", "plain", "colour")
-SIZES = ((22, 9, 18), (26, 11, 15))  # columns, rows, row height
-CASES = tuple((mode, size) for size in SIZES for mode in MODES)
-LEFT, WIDTH = -100, 200
-FRAMES = 20
+COLOURS = ((0.9, 0.9, 0.9), (1.0, 0.6, 0.2), (0.4, 1.0, 0.4), (0.55, 0.55, 0.55),
+           (0.4, 0.8, 1.0))  # plain, keyword, string, comment, number
+DIM, BRIGHT, HEAD = (0.45, 0.45, 0.5), (1, 1, 1), (1.0, 0.95, 0.4)
+SIZES = {"SMALL": (26, 10, 14.4), "MEDIUM": (20, 8, 18), "LARGE": (15, 6, 24)}  # cols, rows, step
+LEFT, WIDTH = -92, 184
+STYLES = ("COLOUR", "GREEN", "AMBER", "WHITE")
+DEFAULTS = {"size": "MEDIUM", "numbers": "ON", "monitor": "OFF", "style": "COLOUR"}
+BLINK_MS, MESSAGE_MS = 500, 4000
+REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "TRIANGLE", "CROSS")
+REPEAT_AFTER, REPEAT_EVERY = 450, 70
+PANEL_ROWS, PANEL_COLS = 8, 21
 FONT = "Cousine Regular"
+_font = {}  # kept for the whole badge session: ctx holds a pointer to the data
+
+KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
+        "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+S save",
+        "Ctrl+O open", "Ctrl+N new", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
+
+
+def mono_ratio(ctx):
+    """Choose the monospaced font; its width for each unit of size."""
+    if "ratio" not in _font:
+        _font["ratio"] = 0.6
+        try:
+            with open(__file__.rsplit("/", 1)[0] + "/fonts/cousine.ctxf", "rb") as f:
+                data = f.read()
+            ctx.load_font_ctx(FONT, data)
+            _font["data"] = data
+            ctx.font = FONT
+            ctx.font_size = 100
+            _font["ratio"] = ctx.text_width("M") / 100 or 0.6
+        except Exception as e:
+            print("tildatext: no mono font:", e)
+    if "data" in _font:
+        ctx.font = FONT
+    return _font["ratio"]
+
+
+class Menu:
+    """A list to pick from. items: [(text, what to do)]"""
+
+    def __init__(self, title, items, back=None, at=0):
+        self.title, self.items, self.back = title, items, back
+        self.at = min(at, max(0, len(items) - 1))
+        self.top = 0
+
+    def key(self, name):
+        n = len(self.items)
+        if name in ("UP", "DOWN") and n:
+            self.at = (self.at + (1 if name == "DOWN" else -1)) % n
+        elif name in ("TRIANGLE", "CROSS") and n:
+            self.at = max(0, min(n - 1, self.at + (PANEL_ROWS if name == "CROSS" else -PANEL_ROWS)))
+        elif name == "ENTER" and n:
+            self.items[self.at][1]()
+
+    def shown(self, rows):
+        """(lines, which is picked, text cursor)"""
+        self.top = max(self.at - rows + 1, min(self.top, self.at))
+        self.top = max(0, min(self.top, len(self.items) - rows))
+        return ([item[0] for item in self.items[self.top:self.top + rows]], self.at - self.top, None)
+
+
+class Prompt:
+    """A line to type. done(text) is called on Enter."""
+
+    def __init__(self, title, text, done, back=None):
+        self.title, self.text, self.done, self.back = title, text, done, back
+
+    def key(self, name):
+        if name == "ENTER":
+            self.done(self.text.strip())
+        elif name in ("BACKSPACE", "LEFT"):
+            self.text = self.text[:-1]
+        elif len(name) == 1 and len(self.text) < 100:
+            self.text += name
+
+    def shown(self, rows, cols=PANEL_COLS):
+        text = self.text[-(cols - 1):]
+        return [text, "", "Enter: OK", "Escape: back"][:rows], None, len(text)
 
 
 class TildaTextApp(app.App):
     def __init__(self):
         super().__init__()
-        self.font_data = None
-        self.ratio = 0.6
-        self.case = self.count = 0
-        self.start = None
-        self.results = {}
-        self.rows = []
-        quote = None
-        for line in CODE:
-            pieces, quote = highlight(line, quote)
-            self.rows.append((line, pieces))
-        eventbus.on(ButtonDownEvent, self._button, self)
+        self.options = dict(DEFAULTS)
+        self._load_options()
+        self.panel = None
+        self.monitor = None
+        self.message, self.message_at = "", 0
+        self.folder = "/sdcard" if files.is_dir("/sdcard") else "/"
+        self.shift = self.ctrl = False
+        self.held = None        # (key, shift, ctrl) being held, to repeat it
+        self.repeat_at = 0
+        self.changed = True     # something to show is different
+        self.blink_from = time.ticks_ms()
+        self.blink = False
+        self._edit(Buffer())
+        eventbus.on(ButtonDownEvent, self._down, self)
+        eventbus.on(ButtonUpEvent, self._up, self)
+        eventbus.on(RequestForegroundPopEvent, self._popped, self)
+        eventbus.on(RequestForegroundPushEvent, self._pushed, self)
+        if self.options["monitor"] == "ON":
+            self._open_monitor()
 
-    def _button(self, event):
-        if BUTTON_TYPES["CANCEL"] in event.button:
+    # ---- options ---------------------------------------------------------
+
+    def _load_options(self):
+        try:
+            import settings
+            for name in DEFAULTS:
+                value = settings.get("tildatext." + name)
+                if value is not None:
+                    self.options[name] = value
+        except Exception as e:
+            print("tildatext: settings:", repr(e))
+        if self.options["size"] not in SIZES:
+            self.options["size"] = DEFAULTS["size"]
+        if self.options["style"] not in STYLES:
+            self.options["style"] = DEFAULTS["style"]
+
+    def _set_option(self, name, value):
+        self.options[name] = value
+        try:
+            import settings
+            settings.set("tildatext." + name, value)
+            settings.save()
+        except Exception as e:
+            print("tildatext: settings:", repr(e))
+        self.changed = True
+
+    # ---- the monitor -----------------------------------------------------
+
+    def _open_monitor(self):
+        """True if the monitor now shows text."""
+        if self.monitor:
+            return True
+        try:
+            from .monitor import Monitor
+            self.monitor = Monitor(STYLES.index(self.options["style"]))
+        except Exception as e:  # no hexpansion, or older firmware on it
+            print("tildatext: monitor:", repr(e))
+            self._say("No text monitor")
+            return False
+        self._new_view()
+        return True
+
+    def _close_monitor(self):
+        if self.monitor:
+            monitor, self.monitor = self.monitor, None
+            try:
+                monitor.close()
+            except Exception as e:
+                print("tildatext: monitor:", repr(e))
+            self._new_view()
+
+    def _lost_monitor(self, e):
+        print("tildatext: monitor:", repr(e))
+        self._close_monitor()
+        self._say("Monitor lost")
+
+    def _switch_monitor(self):
+        if self.monitor:
+            self._close_monitor()
+            self._set_option("monitor", "OFF")
+        elif self._open_monitor():
+            self._set_option("monitor", "ON")
+
+    def _popped(self, event):
+        if event.app is self:
+            self.held, self.shift, self.ctrl = None, False, False
+            self._close_monitor()
+
+    def _pushed(self, event):
+        if event.app is self:
+            self.held, self.shift, self.ctrl = None, False, False
+            self.changed = True
+            if self.options["monitor"] == "ON":
+                self._open_monitor()
+
+    # ---- the text --------------------------------------------------------
+
+    def _edit(self, buffer):
+        self.buffer = buffer
+        self._new_view()
+
+    def _new_view(self):
+        self.view = View(self.buffer, 20, 8)
+        self._fit()
+        self.changed = True
+
+    def _fit(self):
+        """Set the view's size: line numbers take more room as the text grows."""
+        b = self.buffer
+        if self.monitor:
+            from .monitor import COLS, TEXT_ROWS
+            cols, rows, numbers = COLS, TEXT_ROWS, not b.wrap
+        else:
+            cols, rows, _ = SIZES[self.options["size"]]
+            numbers = self.options["numbers"] == "ON" and not b.wrap
+        self.gutter = len(str(len(b.lines))) + 1 if numbers else 0
+        self.view.cols, self.view.rows = cols - self.gutter, rows
+
+    def _say(self, text):
+        self.message, self.message_at = text, time.ticks_ms()
+        self.changed = True
+
+    def _saved_first(self, then):
+        """Do then(), after asking about changes that aren't saved."""
+        if not self.buffer.modified:
+            then()
+            return
+        self.panel = Menu("Not saved", [("Save", lambda: self.save(then)), ("Don't save", then),
+                                        ("Cancel", self._close_panel)])
+
+    def new(self):
+        def done():
+            self._edit(Buffer())
+            self._close_panel()
+        self._saved_first(done)
+
+    def open(self):
+        self._saved_first(lambda: self._browse(self.folder))
+
+    def _browse(self, folder):
+        try:
+            folders, names = files.listing(folder)
+        except OSError as e:
+            self._say("Can't read %s: %s" % (folder, e))
+            if folder == "/":
+                self._close_panel()
+            else:
+                self._browse("/")
+            return
+        items = [("..", lambda: self._browse(files.parent(folder)))] if folder != "/" else []
+        for name in folders:
+            items.append((name + "/", lambda n=name: self._browse(files.join(folder, n))))
+        for name in names:
+            items.append((name, lambda n=name: self._load(files.join(folder, n))))
+        self.folder = folder
+        self.panel = Menu(folder, items or [("(empty)", self._close_panel)])
+
+    def _load(self, path):
+        try:
+            text = files.read(path)
+        except (OSError, ValueError, MemoryError) as e:
+            self._say("Can't open: %s" % e)
+            return
+        self._edit(Buffer(text, path))
+        self._close_panel()
+
+    def save(self, then=None):
+        if self.buffer.path:
+            self._write(self.buffer.path, then)
+        else:
+            self.save_as(then)
+
+    def save_as(self, then=None):
+        start = self.buffer.path or files.join(self.folder, "")
+
+        def named(path):
+            if not path.startswith("/"):
+                path = files.join(self.folder, path)
+            if path.endswith("/") or files.is_dir(path):
+                self._say("Type a file name")
+            elif path != self.buffer.path and files.exists(path):
+                self.panel = Menu("Replace it?", [("No", again), ("Replace", lambda: self._write(path, then))],
+                                  again)
+            else:
+                self._write(path, then)
+
+        def again():
+            self.panel = Prompt("Save as", start, named)
+        again()
+
+    def _write(self, path, then=None):
+        b = self.buffer
+        try:
+            files.write(path, b.lines, b.eol)
+        except (OSError, MemoryError) as e:
+            self._close_panel()
+            self._say("NOT saved: %s" % e)
+            return
+        b.modified = False
+        if path != b.path:
+            b.set_path(path)
+            self._new_view()
+        self.folder = files.parent(path)
+        self._close_panel()
+        self._say("Saved")
+        if then:
+            then()
+
+    def leave(self):
+        def done():
+            self._close_panel()
+            self._close_monitor()
             self.minimise()
-        elif BUTTON_TYPES["CONFIRM"] in event.button:
-            self.case = (self.case + 1) % len(CASES)
-            self.count = 0
+        self._saved_first(done)
+
+    # ---- menus -----------------------------------------------------------
+
+    def _close_panel(self):
+        self.panel = None
+        self.changed = True
+
+    def _menu(self, at=0):
+        def switch():
+            self._switch_monitor()
+            self._menu(5)
+        self.panel = Menu("TildaText", [
+            ("Save", self.save), ("Save as", self.save_as), ("Open", self.open), ("New", self.new),
+            ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
+            ("Keys", lambda: self._list_keys()), ("Leave", self.leave)], at=at)
+
+    def _list_keys(self):
+        self.panel = Menu("Keys", [(text, lambda: None) for text in KEYS], lambda: self._menu(6))
+
+    def _settings(self, at=0):
+        choices = (("Text size", "size", tuple(SIZES)), ("Line numbers", "numbers", ("ON", "OFF")),
+                   ("Monitor", "style", STYLES))
+
+        def step(at, name, values):
+            value = values[(values.index(self.options[name]) + 1) % len(values)]
+            self._set_option(name, value)
+            if name == "style" and self.monitor:
+                self.monitor.style(STYLES.index(value))
+            self._settings(at)
+        sizes = [("%s: %s" % (label, self.options[name]), lambda i=i, n=name, v=values: step(i, n, v))
+                 for i, (label, name, values) in enumerate(choices)]
+        self.panel = Menu("Settings", sizes, lambda: self._menu(4), at)
+
+    # ---- keys ------------------------------------------------------------
+
+    def _up(self, event):
+        name = event.button.name
+        if name == "SHIFT":
+            self.shift = False
+        elif name in ("CTRL", "LCTRL"):
+            self.ctrl = False
+        elif self.held and self.held[0] == name:
+            self.held = None
+
+    def _down(self, event):
+        button = event.button
+        self.held = None
+        if button.find_parent_in_group("Keyboard") is None:
+            self._badge_button(button)
+            return
+        name = button.name
+        if name == "SHIFT":  # sent just before the key it goes with
+            self.shift = True
+            return
+        if name in ("CTRL", "LCTRL"):
+            self.ctrl = True
+            return
+        shift, self.shift = self.shift, False
+        self._do_key(name, shift, self.ctrl)
+        if name in REPEAT:
+            self.held = (name, shift, self.ctrl)
+            self.repeat_at = time.ticks_add(time.ticks_ms(), REPEAT_AFTER)
+
+    def _badge_button(self, button):
+        for name in ("CANCEL", "CONFIRM", "UP", "DOWN", "LEFT", "RIGHT"):
+            if BUTTON_TYPES[name] in button:
+                break
+        else:
+            return
+        if self.panel:
+            self._do_key({"CANCEL": "ESCAPE", "CONFIRM": "ENTER"}.get(name, name))
+        elif name == "CANCEL":
+            self.leave()
+        elif name == "CONFIRM":
+            self._menu()
+        else:
+            self._do_key({"UP": "TRIANGLE", "DOWN": "CROSS"}.get(name, name))
+        self.changed = True
+
+    def _do_key(self, name, shift=False, ctrl=False):
+        """One key, shown on the screen afterwards. An error must not lose the text."""
+        self.changed = True
+        self.blink_from = time.ticks_ms()
+        if name == "SPACE":
+            name = " "
+        elif len(name) == 1 and "A" <= name <= "Z" and not shift:
+            name = name.lower()
+        try:
+            if self.panel:
+                if name == "ESCAPE":
+                    (self.panel.back or self._close_panel)()
+                else:
+                    self.panel.key(name)
+            elif ctrl:
+                self._ctrl_key(name)
+            else:
+                self._edit_key(name, shift)
+        except Exception as e:
+            print("tildatext:", repr(e))
+            self._say("Error: %s" % (str(e) or repr(e)))
+
+    def _ctrl_key(self, name):
+        b = self.buffer
+        action = {"s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
+                  "LEFT": b.home, "RIGHT": b.end}.get(name.lower() if len(name) == 1 else name)
+        if action:
+            self.view.want = None
+            action()
+
+    def _edit_key(self, name, shift):
+        b, view = self.buffer, self.view
+        if shift:
+            name = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
+                    "BACKSPACE": "DELETE", "TAB": "UNTAB"}.get(name, name)
+        page = max(1, view.rows - 1)
+        rows = {"UP": -1, "DOWN": 1, "TRIANGLE": -page, "CROSS": page}.get(name)
+        if rows:
+            view.move(rows)
+            return
+        view.want = None
+        if len(name) == 1:
+            b.insert(name)
+        elif name == "ESCAPE":
+            self._menu()
+        else:
+            action = {"ENTER": b.newline, "BACKSPACE": b.backspace, "DELETE": b.delete, "TAB": b.tab,
+                      "UNTAB": b.untab, "LEFT": b.left, "RIGHT": b.right, "HOME": b.home,
+                      "END": b.end}.get(name)
+            if action:
+                action()
+
+    # ---- the screen ------------------------------------------------------
+
+    async def run(self, render_update):
+        """As the firmware's, with a shorter wait, so that typing shows sooner."""
+        while True:
+            if self.update(0):
+                await render_update()
+            else:
+                await asyncio.sleep_ms(5 if self.monitor else 15)
 
     def update(self, delta):
-        return True  # redraw all the time, so there is something to measure
-
-    def _font(self, ctx):
-        if self.font_data is None:
-            self.font_data = b""
-            try:
-                with open(__file__.rsplit("/", 1)[0] + "/fonts/cousine.ctxf", "rb") as f:
-                    data = f.read()
-                ctx.load_font_ctx(FONT, data)
-                self.font_data = data  # ctx keeps a pointer to it
-                ctx.font = FONT
-                ctx.font_size = 100
-                self.ratio = ctx.text_width("M") / 100
-            except Exception as e:
-                print("tildatext: no mono font:", e)
-        if self.font_data:
-            ctx.font = FONT
-
-    def _time(self):
-        # the time from one frame to the next includes rendering and the display
+        """True if the badge's screen needs drawing."""
         now = time.ticks_ms()
-        if self.count == 0:
-            self.start = now
-        elif self.count == FRAMES:
-            ms = time.ticks_diff(now, self.start) / FRAMES
-            self.results[self.case] = ms
-            mode, (cols, rows, _) = CASES[self.case]
-            print("tildatext: %s %dx%d %.1f ms a frame" % (mode, cols, rows, ms))
-            self.count, self.start = 0, now
-        self.count += 1
+        if self.held and time.ticks_diff(now, self.repeat_at) >= 0:
+            self.repeat_at = time.ticks_add(now, REPEAT_EVERY)
+            self._do_key(*self.held)
+        if self.message and time.ticks_diff(now, self.message_at) >= MESSAGE_MS:
+            self.message = ""
+            self.changed = True
+        blink = (time.ticks_diff(now, self.blink_from) // BLINK_MS) % 2 == 1
+        draw = self.changed or blink != self.blink
+        self.blink = blink
+        changed, self.changed = self.changed, False
+        if changed:
+            self._fit()
+            self.view.follow()
+        if self.monitor:
+            try:
+                if changed:
+                    self._show_monitor()
+                self.monitor.pump()
+            except Exception as e:  # unplugged: carry on with the badge's screen
+                self._lost_monitor(e)
+                self.changed, draw = True, True
+        return draw
+
+    def _status(self):
+        b = self.buffer
+        return self.message or "Line %d of %d, column %d" % (b.row + 1, len(b.lines), b.col + 1)
+
+    def _title(self):
+        return self.buffer.name() + ("*" if self.buffer.modified else "")
+
+    def _show_monitor(self):
+        from .monitor import COLS, layout
+        panel = None
+        if self.panel:
+            if isinstance(self.panel, Prompt):
+                lines, picked, typed = self.panel.shown(4, COLS - 10)
+            else:
+                lines, picked, typed = self.panel.shown(20)
+            panel = (self.panel.title, lines, picked, typed)
+        title = " %s   %s" % (self._title(), self.buffer.path or "not saved yet")
+        rows, cursor = layout(self.buffer, self.view, self.gutter, title,
+                              " %s   Escape: menu" % self._status(), panel)
+        self.monitor.show(rows, cursor)
 
     def draw(self, ctx):
-        self._time()
-        mode, (cols, rows, step) = CASES[self.case]
         ctx.save()
         ctx.rgb(0, 0, 0).rectangle(-120, -120, 240, 240).fill()
-        self._font(ctx)
-        cell = WIDTH / cols
-        ctx.font_size = min(cell / self.ratio, step * 1.1)
-        ctx.text_align = ctx.LEFT
+        ratio = mono_ratio(ctx)
         ctx.text_baseline = ctx.MIDDLE
-        top = -(rows - 1) * step / 2
-        for r in range(rows if mode != "blank" else 0):
-            line, pieces = self.rows[r % len(self.rows)]
-            y = top + r * step
-            ctx.rgb(*COLOURS[3]).move_to(LEFT, y).text("%2d" % (r + 1))
-            x = LEFT + 3 * cell
-            if mode == "plain":
-                ctx.rgb(*COLOURS[0]).move_to(x, y).text(line[:cols - 3])
-            else:
-                for col, text, kind in pieces:
-                    if col < cols - 3:
-                        ctx.rgb(*COLOURS[kind]).move_to(x + col * cell, y)
-                        ctx.text(text[:cols - 3 - col])
-        ms = self.results.get(self.case)
-        ctx.text_align = ctx.CENTER
-        ctx.font_size = 14
-        ctx.rgb(1, 1, 0).move_to(0, 100)
-        ctx.text("%s %d: %s" % (mode, cols, "..." if ms is None else "%.0f ms" % ms))
+        if self.panel:
+            self._draw_panel(ctx, ratio)
+        elif self.monitor:
+            self._draw_info(ctx)
+        else:
+            self._draw_text(ctx, ratio)
         ctx.restore()
         self.draw_overlays(ctx)
+
+    def _centred(self, ctx, y, size, colour, text, most):
+        ctx.text_align = ctx.CENTER
+        ctx.font_size = size
+        ctx.rgb(*colour).move_to(0, y).text(text if len(text) <= most else text[:most - 2] + "..")
+
+    def _draw_info(self, ctx):
+        """The text is on the monitor: the badge says where we are."""
+        b = self.buffer
+        self._centred(ctx, -40, 20, HEAD, self._title(), 18)
+        self._centred(ctx, -8, 16, BRIGHT, "Line %d of %d" % (b.row + 1, len(b.lines)), 22)
+        self._centred(ctx, 14, 16, BRIGHT, "Column %d" % (b.col + 1), 22)
+        self._centred(ctx, 52, 14, HEAD if self.message else DIM, self.message or "Text on the monitor", 24)
+
+    def _draw_text(self, ctx, ratio):
+        cols, rows, step = SIZES[self.options["size"]]
+        cell = WIDTH / cols
+        size = min(cell / ratio, step * 1.1)
+        self._centred(ctx, -89, 14, HEAD, self._title(), 16)
+        b = self.buffer
+        status = self.message or "%d:%d" % (b.row + 1, b.col + 1)
+        self._centred(ctx, 90, 13, HEAD if self.message else DIM, status, 17)
+        ctx.text_align = ctx.LEFT
+        ctx.font_size = size
+        top = -(rows - 1) * step / 2
+        x = LEFT + self.gutter * cell
+        shown, cursor = self.view.shown()
+        for n, (line, start, end) in enumerate(shown):
+            y = top + n * step
+            if self.gutter:
+                number = str(line + 1)
+                ctx.rgb(*DIM).move_to(LEFT + (self.gutter - 1 - len(number)) * cell, y).text(number)
+            for col, text, kind in cut(b.pieces(b.lines[line], b.quote_at(line)), start, end):
+                ctx.rgb(*COLOURS[kind]).move_to(x + col * cell, y).text(text.replace("\t", ">"))
+        if cursor and not self.blink:
+            ctx.rgb(*BRIGHT).rectangle(x + cursor[1] * cell, top + cursor[0] * step + size * 0.42, cell, 2).fill()
+
+    def _draw_panel(self, ctx, ratio):
+        lines, picked, typed = self.panel.shown(PANEL_ROWS)
+        cell, step = 168 / PANEL_COLS, 20
+        self._centred(ctx, -88, 16, HEAD, self.panel.title[-16:], 16)
+        ctx.text_align = ctx.LEFT
+        ctx.font_size = min(cell / ratio, step)
+        top = -(PANEL_ROWS - 1) * step / 2
+        for n, text in enumerate(lines):
+            y = top + n * step
+            if n == picked:
+                ctx.rgb(0.15, 0.25, 0.55).rectangle(-90, y - step / 2, 180, step).fill()
+            if len(text) > PANEL_COLS:
+                text = text[:PANEL_COLS - 2] + ".."
+            ctx.rgb(*(BRIGHT if n == picked or typed is not None else COLOURS[0])).move_to(-84, y).text(text)
+        if typed is not None and not self.blink:
+            ctx.rgb(*BRIGHT).rectangle(-84 + typed * cell, top + 8, cell, 2).fill()
+        if self.message:
+            self._centred(ctx, 90, 13, HEAD, self.message, 17)
 
 
 __app_export__ = TildaTextApp

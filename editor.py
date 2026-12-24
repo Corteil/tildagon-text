@@ -1,0 +1,305 @@
+"""The text being edited, and how it is laid out in rows. No badge imports."""
+from .highlight import PLAIN, highlight
+
+INDENT = 4
+WRAPPED = ("txt", "md", "")  # prose: these wrap at words, everything else scrolls sideways
+
+
+def _extension(path):
+    name = (path or "").rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[1].lower() if "." in name else ""
+
+
+class Buffer:
+    """Lines of text with a cursor at (row, col)."""
+
+    def __init__(self, text="", path=None):
+        self.eol = "\n"
+        lines = text.split("\n")
+        if len(lines) > 1 and all(line.endswith("\r") for line in lines[:-1]):
+            self.eol = "\r\n"
+            lines = [line[:-1] for line in lines[:-1]] + lines[-1:]
+        self.lines = lines
+        self.row = self.col = 0
+        self.modified = False
+        self.set_path(path)
+
+    def set_path(self, path):
+        self.path = path
+        extension = _extension(path)
+        self.python = extension == "py"
+        self.wrap = extension in WRAPPED
+        # The triple quote each line starts inside, or None. The first `known` are up to date.
+        self.quotes = [None] * len(self.lines)
+        self.known = 1
+        self._pieces = {}
+
+    def name(self):
+        return self.path.rsplit("/", 1)[-1] if self.path else "new file"
+
+    # ---- colours ---------------------------------------------------------
+
+    def _end_quote(self, line, quote):
+        if (quote not in line) if quote else ('"""' not in line and "'''" not in line):
+            return quote  # nearly every line
+        return highlight(line, quote)[1]
+
+    def quote_at(self, i):
+        """The triple quote line i starts inside."""
+        if not self.python:
+            return None
+        while self.known <= i:
+            k = self.known
+            self.quotes[k] = self._end_quote(self.lines[k - 1], self.quotes[k - 1])
+            self.known += 1
+        return self.quotes[i]
+
+    def pieces(self, line, quote):
+        """[(column, text, kind)] for a line, remembered while it stays on the screen."""
+        if not self.python:
+            return [(0, line, PLAIN)] if line else []
+        key = (line, quote)
+        found = self._pieces.get(key)
+        if found is None:
+            if len(self._pieces) >= 80:
+                self._pieces.clear()
+            found = self._pieces[key] = highlight(line, quote)[0]
+        return found
+
+    def _touched(self, first, count=1):
+        """These lines changed: later lines keep their colours unless a triple quote did."""
+        self.modified = True
+        if not self.python:
+            return
+        self.quote_at(first)
+        for i in range(first, first + count):
+            after = i + 1
+            if after >= len(self.lines):
+                self.known = min(self.known, len(self.lines))
+                return
+            end = self._end_quote(self.lines[i], self.quotes[i])
+            if i == first + count - 1 and after < self.known and self.quotes[after] == end:
+                return
+            self.quotes[after] = end
+            self.known = after + 1 if i == first + count - 1 else max(self.known, after + 1)
+
+    # ---- changes ---------------------------------------------------------
+
+    def insert(self, text):
+        line = self.lines[self.row]
+        self.lines[self.row] = line[:self.col] + text + line[self.col:]
+        self.col += len(text)
+        self._touched(self.row)
+
+    def newline(self):
+        row, line = self.row, self.lines[self.row]
+        self.quote_at(row)
+        before, after = line[:self.col], line[self.col:]
+        indent = before[:len(before) - len(before.lstrip())]
+        if self.python:
+            pieces = highlight(before, self.quotes[row])[0]
+            if pieces and pieces[-1][2] == PLAIN and pieces[-1][1].endswith(":"):
+                indent += " " * INDENT
+            if not line.strip():
+                before = after = ""  # leave no spaces behind on an empty line
+        self.lines[row] = before
+        self.lines.insert(row + 1, indent + after)
+        self.quotes.insert(row + 1, None)
+        if row + 1 < self.known:
+            self.known += 1
+        self.row, self.col = row + 1, len(indent)
+        self._touched(row, 2)
+
+    def _join(self, row):
+        """Put line row + 1 on the end of line row."""
+        self.quote_at(row)
+        self.lines[row] += self.lines.pop(row + 1)
+        self.quotes.pop(row + 1)
+        if row + 1 < self.known:
+            self.known -= 1
+        self._touched(row)
+
+    def backspace(self):
+        line = self.lines[self.row]
+        if self.col:
+            n = 1
+            before = line[:self.col]
+            if self.python and before == " " * self.col:
+                n = (self.col - 1) % INDENT + 1  # back one step of indent
+            self.lines[self.row] = line[:self.col - n] + line[self.col:]
+            self.col -= n
+            self._touched(self.row)
+        elif self.row:
+            self.row -= 1
+            self.col = len(self.lines[self.row])
+            self._join(self.row)
+
+    def delete(self):
+        line = self.lines[self.row]
+        if self.col < len(line):
+            self.lines[self.row] = line[:self.col] + line[self.col + 1:]
+            self._touched(self.row)
+        elif self.row + 1 < len(self.lines):
+            self._join(self.row)
+
+    def tab(self):
+        self.insert(" " * (INDENT - self.col % INDENT))
+
+    def untab(self):
+        line = self.lines[self.row]
+        n = min(INDENT, len(line) - len(line.lstrip(" ")))
+        if n:
+            self.lines[self.row] = line[n:]
+            self.col = max(0, self.col - n)
+            self._touched(self.row)
+
+    # ---- moving ----------------------------------------------------------
+
+    def left(self):
+        if self.col:
+            self.col -= 1
+        elif self.row:
+            self.row -= 1
+            self.col = len(self.lines[self.row])
+
+    def right(self):
+        if self.col < len(self.lines[self.row]):
+            self.col += 1
+        elif self.row + 1 < len(self.lines):
+            self.row += 1
+            self.col = 0
+
+    def home(self):
+        """The start of the words on the line, then the start of the line."""
+        line = self.lines[self.row]
+        words = len(line) - len(line.lstrip())
+        self.col = words if self.col != words else 0
+
+    def end(self):
+        self.col = len(self.lines[self.row])
+
+    def first(self):
+        self.row = self.col = 0
+
+    def last(self):
+        self.row = len(self.lines) - 1
+        self.end()
+
+
+class View:
+    """A window of cols x rows characters on a Buffer, which follows the cursor."""
+
+    def __init__(self, buffer, cols, rows):
+        self.buffer = buffer
+        self.cols, self.rows = cols, rows
+        self.top = (0, 0)  # line, and which of its rows if it is wrapped
+        self.left = 0
+        self.want = None   # the column up and down try to keep
+
+    def starts(self, line):
+        """The column each row of a line starts at."""
+        cols = self.cols
+        if not self.buffer.wrap or len(line) <= cols:
+            return (0,)
+        found, start = [0], 0
+        while len(line) - start > cols:
+            space = line.rfind(" ", start, start + cols + 1)
+            start = space + 1 if space > start else start + cols
+            if start >= len(line):
+                break
+            found.append(start)
+        return found
+
+    def _where(self, row, col):
+        """(which row of the line, column in it) of a place in the text."""
+        starts = self.starts(self.buffer.lines[row])
+        sub = len(starts) - 1
+        while starts[sub] > col:
+            sub -= 1
+        return sub, col - starts[sub]
+
+    def _step(self, line, sub, n):
+        """n rows down (up if negative) from a row, stopping at the ends."""
+        lines = self.buffer.lines
+        while n > 0:
+            left = len(self.starts(lines[line])) - 1 - sub
+            if n <= left:
+                return line, sub + n
+            if line + 1 >= len(lines):
+                return line, sub + left
+            n -= left + 1
+            line, sub = line + 1, 0
+        while n < 0:
+            if -n <= sub:
+                return line, sub + n
+            if not line:
+                return 0, 0
+            n += sub + 1
+            line -= 1
+            sub = len(self.starts(lines[line])) - 1
+        return line, sub
+
+    def move(self, n):
+        """The cursor n rows down, or up if negative."""
+        b = self.buffer
+        sub, x = self._where(b.row, b.col)
+        if self.want is None:
+            self.want = x
+        line, sub = self._step(b.row, sub, n)
+        starts = self.starts(b.lines[line])
+        end = starts[sub + 1] - 1 if sub + 1 < len(starts) else len(b.lines[line])
+        b.row, b.col = line, min(starts[sub] + self.want, end)
+
+    def follow(self):
+        """Scroll as little as needed to show the cursor."""
+        b = self.buffer
+        sub, x = self._where(b.row, b.col)
+        at = (b.row, sub)
+        if self.top[0] >= len(b.lines):
+            self.top = at
+        last = len(self.starts(b.lines[self.top[0]])) - 1
+        if self.top[1] > last:
+            self.top = (self.top[0], last)
+        if at < self.top:
+            self.top = at
+        elif at > self._step(self.top[0], self.top[1], self.rows - 1):
+            self.top = self._step(b.row, sub, 1 - self.rows)
+        if b.wrap:
+            self.left = 0
+        elif x < self.left:
+            self.left = max(0, x - self.cols // 4)
+        elif x >= self.left + self.cols:
+            self.left = x - self.cols + 1 + self.cols // 4
+
+    def shown(self):
+        """[(line, start, end)] for the rows on the screen, fewer at the end of the text,
+        and the cursor's (row, column) there."""
+        b = self.buffer
+        out, cursor = [], None
+        line, sub = self.top
+        here, x = self._where(b.row, b.col)
+        while len(out) < self.rows and line < len(b.lines):
+            starts = self.starts(b.lines[line])
+            while sub < len(starts) and len(out) < self.rows:
+                if line == b.row and sub == here:
+                    cursor = (len(out), min(x - self.left, self.cols - 1))
+                start = starts[sub] + self.left
+                end = start + self.cols
+                if sub + 1 < len(starts):
+                    end = min(end, starts[sub + 1])  # the rest is on the next row
+                out.append((line, start, end))
+                sub += 1
+            line, sub = line + 1, 0
+        return out, cursor
+
+
+def cut(pieces, start, end):
+    """The parts of pieces between two columns, with columns counted from start."""
+    out = []
+    for col, text, kind in pieces:
+        if col >= end:
+            break
+        if col + len(text) > start:
+            skip = max(0, start - col)
+            out.append((max(0, col - start), text[skip:end - col], kind))
+    return out
