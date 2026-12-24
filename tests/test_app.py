@@ -149,6 +149,24 @@ class AppTest(unittest.TestCase):
                 screen_words(app)
             app._switch_monitor()
 
+    def test_undo_and_redo(self):
+        app = self.app
+        key("Z", ctrl=True)
+        self.assertEqual(app.message, "Nothing to undo")
+        typed("one two")
+        key("Z", ctrl=True)
+        self.assertEqual(app.buffer.lines, ["one "])
+        key("Y", ctrl=True)
+        self.assertEqual(app.buffer.lines, ["one two"])
+        key("ESCAPE")
+        pick(app, "Undo")
+        self.assertEqual((app.buffer.lines, app.panel), (["one "], None))
+        key("ESCAPE")
+        pick(app, "Redo")
+        self.assertEqual(app.buffer.lines, ["one two"])
+        key("Y", ctrl=True)
+        self.assertEqual(app.message, "Nothing to redo")
+
     # ---- running ---------------------------------------------------------
 
     def finish(self):

@@ -2,12 +2,24 @@
 from .highlight import PLAIN, highlight
 
 INDENT = 4
+STEPS = 100      # changes that can be undone
+KEEP = 40000     # characters kept for them, at most
 WRAPPED = ("txt", "md", "")  # prose: these wrap at words, everything else scrolls sideways
 
 
 def _extension(path):
     name = (path or "").rsplit("/", 1)[-1]
     return name.rsplit(".", 1)[1].lower() if "." in name else ""
+
+
+class _Step:
+    """A change: these lines were at row, where there are now `count` lines."""
+
+    def __init__(self, kind, row, lines, count, before):
+        self.kind, self.row, self.lines, self.count = kind, row, lines, count
+        self.before = self.after = before  # the cursor
+        self.char = ""                     # the last one typed or rubbed out
+        self.size = sum(len(line) for line in lines)
 
 
 class Buffer:
@@ -22,6 +34,8 @@ class Buffer:
         self.lines = lines
         self.row = self.col = 0
         self.modified = False
+        self.undos, self.redos = [], []  # _Steps, the latest last
+        self.kept = 0
         self.set_path(path)
 
     def set_path(self, path):
@@ -84,15 +98,71 @@ class Buffer:
             self.quotes[after] = end
             self.known = after + 1 if i == first + count - 1 else max(self.known, after + 1)
 
+    # ---- undo ------------------------------------------------------------
+
+    def _about_to(self, kind, row, old, new, char=""):
+        """`old` lines at row are about to become `new` lines. Typing, and rubbing out, go on
+        as one step until the next word starts. Changes with no char stand alone."""
+        at = (self.row, self.col)
+        self.redos = []
+        last = self.undos[-1] if self.undos else None
+        if (char and last and last.char and last.kind == kind and last.row == row and last.after == at
+                and not (last.char.isspace() and not char.isspace())):
+            last.char = char
+            return
+        step = _Step(kind, row, self.lines[row:row + old], new, at)
+        step.char = char
+        self.undos.append(step)
+        self.kept += step.size
+        while len(self.undos) > 1 and (len(self.undos) > STEPS or self.kept > KEEP):
+            self.kept -= self.undos.pop(0).size
+
+    def _done(self):
+        self.undos[-1].after = (self.row, self.col)
+
+    def _swap(self, step):
+        """Put a step's lines back. Returns the step that reverses that."""
+        row, end = step.row, step.row + step.count
+        back = _Step(step.kind, row, self.lines[row:end], len(step.lines), step.before)
+        back.after = step.after
+        self.lines[row:end] = step.lines
+        # the colours from here on are worked out again when they are next shown
+        self.known = min(self.known, row + 1)
+        self.quotes = self.quotes[:self.known] + [None] * (len(self.lines) - self.known)
+        self.modified = True
+        return back
+
+    def undo(self):
+        """False if there is nothing to undo."""
+        if not self.undos:
+            return False
+        step = self.undos.pop()
+        self.kept -= step.size
+        self.redos.append(self._swap(step))
+        self.row, self.col = step.before
+        return True
+
+    def redo(self):
+        if not self.redos:
+            return False
+        step = self._swap(self.redos.pop())
+        self.undos.append(step)
+        self.kept += step.size
+        self.row, self.col = step.after
+        return True
+
     # ---- changes ---------------------------------------------------------
 
     def insert(self, text):
+        self._about_to("type", self.row, 1, 1, text[-1:])
         line = self.lines[self.row]
         self.lines[self.row] = line[:self.col] + text + line[self.col:]
         self.col += len(text)
+        self._done()
         self._touched(self.row)
 
     def newline(self):
+        self._about_to("line", self.row, 1, 2)
         row, line = self.row, self.lines[self.row]
         self.quote_at(row)
         before, after = line[:self.col], line[self.col:]
@@ -109,6 +179,7 @@ class Buffer:
         if row + 1 < self.known:
             self.known += 1
         self.row, self.col = row + 1, len(indent)
+        self._done()
         self._touched(row, 2)
 
     def _join(self, row):
@@ -127,20 +198,26 @@ class Buffer:
             before = line[:self.col]
             if self.python and before == " " * self.col:
                 n = (self.col - 1) % INDENT + 1  # back one step of indent
+            self._about_to("back", self.row, 1, 1, line[self.col - n])
             self.lines[self.row] = line[:self.col - n] + line[self.col:]
             self.col -= n
+            self._done()
             self._touched(self.row)
         elif self.row:
+            self._about_to("join", self.row - 1, 2, 1)
             self.row -= 1
             self.col = len(self.lines[self.row])
+            self._done()
             self._join(self.row)
 
     def delete(self):
         line = self.lines[self.row]
         if self.col < len(line):
+            self._about_to("delete", self.row, 1, 1, line[self.col])
             self.lines[self.row] = line[:self.col] + line[self.col + 1:]
             self._touched(self.row)
         elif self.row + 1 < len(self.lines):
+            self._about_to("join", self.row, 2, 1)
             self._join(self.row)
 
     def tab(self):
@@ -150,8 +227,10 @@ class Buffer:
         line = self.lines[self.row]
         n = min(INDENT, len(line) - len(line.lstrip(" ")))
         if n:
+            self._about_to("untab", self.row, 1, 1)
             self.lines[self.row] = line[n:]
             self.col = max(0, self.col - n)
+            self._done()
             self._touched(self.row)
 
     # ---- moving ----------------------------------------------------------

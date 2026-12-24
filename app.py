@@ -33,7 +33,8 @@ _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 
 KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
         "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
-        "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
+        "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
+        "Ctrl+Y redo", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
 
 
 def mono_ratio(ctx):
@@ -323,6 +324,13 @@ class TildaTextApp(app.App):
         if then:
             then()
 
+    def undo(self, redo=False):
+        self._close_panel()
+        b = self.buffer
+        if not (b.redo() if redo else b.undo()):
+            self._say("Nothing to " + ("redo" if redo else "undo"))
+        self.view.want = None
+
     # ---- running it ------------------------------------------------------
 
     def run_file(self):
@@ -411,6 +419,10 @@ class TildaTextApp(app.App):
             ("Save", self.save), ("Save as", self.save_as), ("Open", self.open), ("New", self.new),
             ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
             ("Keys", lambda: self._list_keys()), ("Leave", self.leave)]
+        if self.buffer.redos:
+            items.insert(1, ("Redo", lambda: self.undo(True)))
+        if self.buffer.undos:
+            items.insert(1, ("Undo", self.undo))
         if self.program:
             items.insert(0, ("Output", self.show_output))
         if self.buffer.python or not self.buffer.path:
@@ -516,7 +528,9 @@ class TildaTextApp(app.App):
 
     def _ctrl_key(self, name):
         b = self.buffer
-        action = {"r": self.run_file, "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
+        if name == "Z":  # with shift
+            name = "y"
+        action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file, "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
                   "LEFT": b.home, "RIGHT": b.end}.get(name.lower() if len(name) == 1 else name)
         if action:
             self.view.want = None

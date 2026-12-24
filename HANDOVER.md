@@ -32,11 +32,11 @@
    - The same with the monitor on. The app must get the mirror, and the editor the text again afterwards.
    - A program that uses I2C or a hexpansion while the editor runs beside it.
    - Free memory before and after a few runs.
-2. Undo.
-3. Copy, cut and paste lines.
-4. Find, and go to a line.
-5. A `>>>` console, with the variables of the last run.
-6. Tab completion.
+   - Undo and redo with the real keyboard (Ctrl+Z, Ctrl+Y), written 24 December 2026, computer tests only.
+2. Copy, cut and paste lines.
+3. Find, and go to a line.
+4. A `>>>` console, with the variables of the last run.
+5. Tab completion.
 
 ## Times on a badge
 

@@ -20,6 +20,96 @@ def quotes(lines):
     return out
 
 
+class UndoTest(unittest.TestCase):
+    def test_random_undo_and_redo(self):
+        """Undo gives each earlier text exactly, redo comes back, and the colours stay right."""
+        rnd = random.Random(2)
+        for path in ("a.txt", "a.py"):
+            b, texts = Buffer('def f():\n    """x"""\n\n    return 1\n', path), []
+            for turn in range(300):
+                for n in range(rnd.randrange(1, 40)):
+                    if rnd.random() < .3:
+                        b.row = rnd.randrange(len(b.lines))
+                        b.col = rnd.randint(0, len(b.lines[b.row]))
+                    if rnd.random() < .3:
+                        b.quote_at(len(b.lines) - 1)
+                    before, last = list(b.lines), b.undos[-1] if b.undos else None
+                    rnd.choice([lambda: b.insert(rnd.choice(["a", " ", '"""', "#"])), b.newline,
+                                b.backspace, b.delete, b.untab])()
+                    if b.undos and b.undos[-1] is not last:
+                        texts.append(before)
+                texts = texts[-len(b.undos):]
+                after = texts + [list(b.lines)]
+                self.assertEqual(len(texts), len(b.undos))
+                n = rnd.randint(0, len(b.undos))
+                for i in range(n):
+                    self.assertTrue(b.undo())
+                    self.assertEqual(b.lines, after[-2 - i])
+                    self.assertTrue(0 <= b.col <= len(b.lines[b.row]))
+                if b.python:
+                    self.assertEqual([b.quote_at(i) for i in range(len(b.lines))], quotes(b.lines))
+                back = rnd.randint(0, n)
+                for i in range(back):
+                    self.assertTrue(b.redo())
+                    self.assertEqual(b.lines, after[len(after) - n + i])
+                    self.assertTrue(0 <= b.col <= len(b.lines[b.row]))
+                if b.python:
+                    self.assertEqual([b.quote_at(i) for i in range(len(b.lines))], quotes(b.lines))
+                self.assertEqual(b.kept, sum(step.size for step in b.undos))
+                texts = texts[:len(b.undos)]
+
+    def test_a_word_at_a_time(self):
+        b = Buffer("")
+        for c in "one two":
+            b.insert(c)
+        b.newline()
+        b.insert("x")
+        got = []
+        while b.undo():
+            got.append(("\n".join(b.lines), b.row, b.col))
+        self.assertEqual(got, [("one two\n", 1, 0), ("one two", 0, 7), ("one ", 0, 4), ("", 0, 0)])
+
+    def test_moving_away_starts_a_new_step(self):
+        b = Buffer("")
+        b.insert("a")
+        b.insert("b")
+        b.col = 0
+        b.insert("c")
+        b.undo()
+        self.assertEqual(b.lines, ["ab"])
+
+    def test_rubbing_out_and_typing_are_apart(self):
+        b = Buffer("abcd")
+        b.col = 4
+        b.backspace()
+        b.backspace()
+        b.insert("x")
+        b.undo()
+        self.assertEqual(b.lines, ["ab"])
+        b.undo()
+        self.assertEqual((b.lines, b.col), (["abcd"], 4))
+
+    def test_a_change_after_undo_drops_redo(self):
+        b = Buffer("")
+        b.insert("a")
+        b.undo()
+        b.insert("b")
+        self.assertFalse(b.redo())
+        self.assertEqual(b.lines, ["b"])
+
+    def test_what_is_kept_is_limited(self):
+        b = Buffer("")
+        for n in range(500):
+            b.newline()
+        self.assertEqual(len(b.undos), 100)
+        b = Buffer("x" * 3000)
+        for n in range(60):
+            b.insert("a")
+            b.insert(" ")
+        self.assertLessEqual(b.kept, 40000)
+        self.assertGreater(len(b.undos), 5)
+
+
 class BufferTest(unittest.TestCase):
     def test_random_editing(self):
         """The same as editing one long string, and every colour as if worked out afresh."""
