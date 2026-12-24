@@ -18,8 +18,8 @@
 | `highlight.py` | Splits a line of Python into coloured pieces |
 | `files.py` | Folders, opening, safe saving |
 | `monitor.py` | The 80×30 screen: sends only the characters that changed |
-| `runner.py` | Runs a program in a thread, or starts a badge app; its output and errors |
-| `output.py` | The output page |
+| `runner.py` | Runs a program in a thread, or starts a badge app; its output and errors. A console line runs in a new thread with the same variables |
+| `output.py` | The output page and the console |
 | `app.py` | Keys, menus, the badge's screen, switching the monitor |
 
 ## Next
@@ -32,9 +32,17 @@
    - The same with the monitor on. The app must get the mirror, and the editor the text again afterwards.
    - A program that uses I2C or a hexpansion while the editor runs beside it.
    - Free memory before and after a few runs.
-   - Undo, redo, copy, cut, paste, find and go to line with the real keyboard (Ctrl+Z, Y, C, X, V, F, G, L), written 24 December 2026, computer tests only.
-2. A `>>>` console, with the variables of the last run.
-3. Tab completion.
+   - Undo, redo, copy, cut, paste, find and go to line with the real keyboard (Ctrl+Z, Y, C, X, V, F, G, L, K), written 24 December 2026, computer tests only.
+   - The console (Ctrl+K): a line, a block, an error, `input()`, Escape on `time.sleep(100)`. How long a short
+     line takes to answer, and the free memory after many lines.
+2. Tab completion.
+
+## MicroPython for Linux
+
+`tests/test_runner.py` can crash there, in `test_errors`. MicroPython 1.28's Linux port starts a thread before it
+takes the safety margin off its stack size (`mp_thread_create` in `ports/unix/mpthreadport.c`), so endless recursion
+sometimes overruns the stack. With those lines swapped: 100 runs, no crash. The ESP32 port sets the limit another
+way, with a margin of 1 KB, so try endless recursion on the badge too.
 
 ## Times on a badge
 

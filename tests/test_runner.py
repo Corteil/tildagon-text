@@ -161,6 +161,69 @@ def test_busy_program_lets_others_run():
     check("editor not held up", worst < 100, worst)
 
 
+def enter(c, text, ms=5000):
+    """What it adds to the output."""
+    before = c.out.count
+    c.enter(text)
+    wait(c, ms)
+    return [t for t, _ in c.out.lines[before - c.out.count - 1:] if t]
+
+
+def test_console():
+    p = begin("import time\nn = 5\ndef twice(x):\n    return 2 * x\ndef nap():\n    time.sleep(1000)\n"
+              "def bad():\n    return 1 / 0\n")
+    wait(p)
+    c = runner.console(p, "/tmp")
+    check("console is the program", c is p)
+    for text, want in (("n", ["5"]), ("twice(n) + 1", ["11"]), ("_", ["11"]), ("'a'", ["'a'"]), ("None", []),
+                       ("n = 7", []), ("n", ["7"]), ("print('x', end='')", ["x"]), ("n", ["x", "7"]),
+                       ("for i in range(2):\n    print(i)", ["0", "1"]), ("import sys; sys.exit()", []),
+                       ("def f(a,\n  b):\n    return a + b", []), ("f(1,\n  2)", ["3"])):
+        got = enter(c, text)
+        check("console: " + text, got == want or text == "n" and got[-1:] == want[-1:], (got, c.state))
+    got = enter(c, "nosuch")
+    check("name error", got[-1].startswith("NameError") and c.state == "error" and len(got) < 8, got)
+    got = enter(c, "1 +")
+    check("syntax error", "SyntaxError" in got[-1] and "During" not in str(got), got)
+    enter(c, "bad()")
+    check("error in the file has its line", c.line == 8, c.line)
+    enter(c, "n = 8")
+    check("no error now", (c.state, c.line) == ("finished", None), (c.state, c.line))
+    c.enter("nap()")  # the program's own time.sleep still stops
+    time.sleep_ms(80)
+    check("nap", c.running())
+    c.stop()
+    check("nap stops", wait(c, 1000) and c.state == "stopped", c.state)
+    check("goes on after a stop", enter(c, "n") == ["8"])
+    c.enter("n = input('? ')")
+    check("console asks", wait(c, 1000, lambda: c.asking))
+    c.answer = "hi"
+    wait(c)
+    check("console answer", enter(c, "n")[-1:] == ["'hi'"])
+    check("console puts modules back", not any(isinstance(m, runner.Wrapped) for m in sys.modules.values()))
+
+
+def test_empty_console():
+    write("fresh.py", "X = 1\n")
+    c = runner.console(None, DIR)
+    check("empty console", enter(c, "import fresh") == [] and enter(c, "fresh.X") == ["1"], c.out.lines)
+    enter(c, "fresh.X = 5")
+    enter(c, "import fresh")
+    check("a module is imported once", enter(c, "fresh.X") == ["5"])
+    check("path put back after console", DIR not in sys.path)
+
+
+def test_unfinished():
+    for text, want in (("", 0), ("x = 1", 0), ("if x:", 1), ("if(x):", 1), ("for i in y:\n  z", 1),
+                       ("for i in y:\n  z\n", 0), ("for i in y:\n  z\n    ", 0), ("format(1)", 0),
+                       ("for_x = 1", 0), ("print(1,", 1), ("print(1,\n2)", 0), ("x = \"(\"", 0), ("x = '(", 0),
+                       ("x = \"\"\"a", 1), ("x = \"\"\"a\n\n", 1), ("x = \"\"\"a\n\"\"\"", 0),
+                       ("x = '''it's \"\"\"", 1), ("x = 1 + \\", 1), ("x = 1 + \\\n2", 0), ("x = 1 # (", 0),
+                       ("x = 1 # \\", 0), ("x = [ # ]\n", 1), ("@property", 1), ("@p\ndef f(): pass\n", 0),
+                       ("x = ''", 0), ("x = 'a\\'(", 0), ("x = 1)", 0), ("async def f():", 1), ("else:", 0)):
+        check("unfinished " + repr(text), runner.unfinished(text) == bool(want))
+
+
 def test_names():
     for path, name in (("/apps/foo/app.py", "apps.foo.app"), ("/sdcard/x.py", "x"),
                        ("/apps/foo/lib/a.py", "apps.foo.lib.a")):

@@ -16,6 +16,7 @@ MOST_WIDE = 400           # a longer line is cut in two, so print(end="") can't 
 STACKS = (16384, 8192, 0)  # bytes, tried in turn; 0 is the default
 SLICE_MS = 50             # how often a sleeping program looks whether to stop
 BREATHE_MS = 20           # a busy program lets the editor in this often, when it prints
+BLOCKS = ("if", "while", "for", "try", "with", "def", "class", "async")
 APP_FOLDERS = ("apps/", "sdcard_apps/")
 
 
@@ -67,6 +68,48 @@ class Output:
 
 def is_app(text):
     return text.startswith("__app_export__") or "\n__app_export__" in text
+
+
+def scan(text):
+    """(the quote left open at the end or "", brackets left open, whether it ends in a comment)"""
+    quote, depth, comment, i = "", 0, False, 0
+    while i < len(text):
+        c = text[i]
+        if comment:
+            comment = c != "\n"
+        elif quote:
+            if c == "\\":
+                i += 1
+            elif text[i:i + len(quote)] == quote:
+                i += len(quote) - 1
+                quote = ""
+            elif c == "\n" and len(quote) == 1:
+                break  # an error, for the compiler to explain
+        elif c in "\"'":
+            quote = c * 3 if text[i:i + 3] == c * 3 else c
+            i += len(quote) - 1
+        elif c == "#":
+            comment = True
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        i += 1
+    return quote, depth, comment
+
+
+def unfinished(text):
+    """Whether Python's prompt would go on with "..." after this."""
+    quote, depth, comment = scan(text)
+    if len(quote) == 3 or (depth > 0 and not quote):
+        return True
+    if text.endswith("\\") and not comment:
+        return True
+    n = 0
+    while n < len(text) and (text[n].isalpha() or text[n].isdigit() or text[n] == "_"):
+        n += 1
+    block = text[:1] == "@" or text[:n] in BLOCKS
+    return block and text.rsplit("\n", 1)[-1].strip() != ""  # an empty line ends it
 
 
 def explain(e, path):
@@ -121,13 +164,13 @@ def _no_asyncio(*args, **kwargs):
 class Folder:
     """Lets a file import the ones beside it, as they are now rather than as last run."""
 
-    def __init__(self, path):
+    def __init__(self, path, afresh=True):
         self.folder = path.rsplit("/", 1)[0]
         self.added = False
         ours = __file__.rsplit("/", 1)[0].lstrip("/") if "/" in __file__ else ""
         name = self.folder.lstrip("/")
         package = module_name(path).rpartition(".")[0]
-        if name and name != ours:
+        if afresh and name and name != ours:
             for module in list(sys.modules):
                 source = getattr(sys.modules[module], "__file__", None)
                 beside = source and "/" in source and source.rsplit("/", 1)[0].lstrip("/") == name
@@ -157,6 +200,7 @@ class Program:
         self.answer = None
         self.ident = None
         self.breath = time.ticks_ms()
+        self.space = {}           # its variables, kept for the console
 
     def running(self):
         return self.state == "running"
@@ -172,8 +216,39 @@ class Program:
 
 
 class Script(Program):
+    where = ""  # a path in the folder it imports from
+
     def start(self):
-        folder = Folder(self.path)
+        self.space = {"__name__": "__main__", "__file__": self.path}
+        self._begin(self._whole_file, Folder(self.path))
+
+    def enter(self, text):
+        """Run what was typed in the console."""
+        self._begin(lambda: self._entered(text), Folder(self.where or self.path, False))
+
+    def _whole_file(self):
+        code = compile(self.text, self.path, "exec")
+        self.text = None
+        exec(code, self.space)
+
+    def _entered(self, text):
+        try:
+            code = compile(text, "<stdin>", "eval")
+        except SyntaxError:
+            code = None  # not a value: a statement, or a mistake
+        if code is None:
+            exec(compile(text, "<stdin>", "exec"), self.space)
+            return
+        value = eval(code, self.space)
+        if value is not None:
+            self.space["_"] = value
+            self.out.fresh_line()
+            self.out.print(repr(value))
+
+    def _begin(self, work, folder):
+        self.state, self.line = "running", None
+        self.stopping = self.asking = False
+        self.space["print"], self.space["input"] = self._print, self._input
         changed = self._change_modules()
 
         def end():
@@ -190,7 +265,7 @@ class Script(Program):
             try:
                 before = _thread.stack_size(size)
                 try:
-                    _thread.start_new_thread(self._go, (end,))
+                    _thread.start_new_thread(self._go, (work, end))
                 finally:
                     _thread.stack_size(before)
                 return
@@ -214,13 +289,11 @@ class Script(Program):
             changed.append((name, old, sys.modules[name]))
         return changed
 
-    def _go(self, end):
+    def _go(self, work, end):
         self.ident = _thread.get_ident()
-        space = {"__name__": "__main__", "__file__": self.path, "print": self._print, "input": self._input}
+        whole_file = self.text is not None
         try:
-            code = compile(self.text, self.path, "exec")
-            self.text = None
-            exec(code, space)
+            work()
             state = "finished"
         except Stop:
             state = "stopped"
@@ -232,6 +305,8 @@ class Script(Program):
         self.ident = None
         self.asking = False
         end()
+        if whole_file:
+            gc.collect()
         if state:
             self.state = state
         else:
@@ -240,8 +315,6 @@ class Script(Program):
             except Exception:  # no memory left even for the traceback
                 self.state = "error"
         self.out.version += 1
-        space.clear()
-        gc.collect()
 
     # ---- what the program is given ---------------------------------------
 
@@ -300,7 +373,8 @@ class BadgeApp(Program):
     def start(self):
         self.app = None
         self.folder = Folder(self.path)
-        space = {"__name__": module_name(self.path), "__file__": self.path, "print": self.out.print}
+        space = self.space = {"__name__": module_name(self.path), "__file__": self.path,
+                              "print": self.out.print}
         try:
             code = compile(self.text, self.path, "exec")
             self.text = None
@@ -351,6 +425,22 @@ class BadgeApp(Program):
         self.folder.close()
         self.out.version += 1
         gc.collect()
+
+
+def console(program, folder):
+    """What a console works on: the last program, or an empty one that imports from folder."""
+    if isinstance(program, Script):
+        return program
+    script = Script(program.path if program else "", None)
+    script.state = "finished"
+    if program:  # a badge app: its classes and output
+        script.space, script.out = program.space, program.out
+        script.state, script.line = program.state, program.line
+    else:
+        script.space["__name__"] = "__main__"
+        script.where = folder.rstrip("/") + "/console.py"
+        Folder(script.where).close()  # imports are the files as they are now
+    return script
 
 
 def start(path, text):

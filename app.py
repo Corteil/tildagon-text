@@ -3,6 +3,7 @@
 Shows on the badge, or on a monitor through the HDMI hexpansion's text mode.
 """
 import asyncio
+import gc
 import time
 
 import app
@@ -31,9 +32,11 @@ HELD_MS = 600    # the badge repeats a held button about every 200 ms
 FONT = "Cousine Regular"
 _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 
+SHIFTED = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
+           "BACKSPACE": "DELETE", "TAB": "UNTAB"}
 KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
         "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
-        "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
+        "Ctrl+K console", "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
         " (again: next too)", "Ctrl+V paste above",
         "Ctrl+F find", "Ctrl+G find next", "Ctrl+L go to line", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
@@ -125,6 +128,8 @@ class TildaTextApp(app.App):
         self.sought = ""        # what was last looked for
         self.stale = False      # the badge's screen is behind the monitor
         self.program = None     # the last one run
+        self.console = None     # the console's page, while it is about that program
+        self.entered = []       # what was typed in it, for Up
         self.shown = None       # what of its output is on the screen
         self.shown_at = 0
         self.pressed = {}       # badge button: when it last came, while it is held
@@ -446,7 +451,8 @@ class TildaTextApp(app.App):
             self._say("Only .py files run")
             return
         self.message = ""
-        self.program = None  # gives its memory back first
+        self.panel = None
+        self._forget()  # gives its memory back first
         text = "\n".join(b.lines)
         if runner.is_app(text):
             self._close_monitor()  # the app's own picture goes there
@@ -459,6 +465,32 @@ class TildaTextApp(app.App):
         from .output import OutputPage
         self.panel = OutputPage(self.program, self._to_error, self._leave_output)
         self.changed = True
+
+    def show_console(self):
+        """A >>> prompt with the last program's variables."""
+        from . import runner
+        from .output import ConsolePage
+        if self.program and self.program.running():
+            if not self.console or self.panel is not self.console:
+                self.show_output()
+            self._say("Still running")
+            return
+        if not self.console:
+            self.program = runner.console(self.program, self.folder)
+            self.console = ConsolePage(self.program, self._leave_output, self.entered)
+        self.panel = self.console
+        self.changed = True
+
+    def _forget(self):
+        if self.program:  # a module it imported may still point to it
+            self.program.space = {}
+        self.program = self.console = None
+
+    def clear_console(self):
+        self._close_panel()
+        self._forget()
+        gc.collect()
+        self._say("Console cleared")
 
     def _leave_output(self):
         p = self.program
@@ -528,6 +560,9 @@ class TildaTextApp(app.App):
         if self.buffer.undos:
             items.insert(1, ("Undo", self.undo))
         if self.program:
+            items.insert(0, ("Clear console", self.clear_console))
+        items.insert(0, ("Console", self.show_console))
+        if self.program and self.program.path:
             items.insert(0, ("Output", self.show_output))
         if self.buffer.python or not self.buffer.path:
             items.insert(0, ("Run", self.run_file))
@@ -618,9 +653,13 @@ class TildaTextApp(app.App):
             if self.panel:
                 if name == "ESCAPE":
                     (self.panel.back or self._close_panel)()
-                elif ctrl and self.panel.full and name.lower() == "r":
-                    self.run_file()
+                elif ctrl and self.panel.full and name.lower() in ("r", "k"):
+                    self.run_file() if name.lower() == "r" else self.show_console()
+                elif ctrl and len(name) == 1:
+                    pass  # not a letter to type
                 else:
+                    if self.panel.full and (shift or ctrl):
+                        name = SHIFTED.get(name, name)
                     self.panel.key(name)
             elif ctrl:
                 self._ctrl_key(name)
@@ -634,7 +673,7 @@ class TildaTextApp(app.App):
         b = self.buffer
         if name == "Z":  # with shift
             name = "y"
-        action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file,
+        action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file, "k": self.show_console,
                   "c": self.copy, "x": self.cut, "v": self.paste,
                   "f": self.find, "g": self.find_next, "l": self.go_to_line,
                   "s": self.save, "o": self.open, "n": self.new, "UP": b.first, "DOWN": b.last,
@@ -648,8 +687,7 @@ class TildaTextApp(app.App):
     def _edit_key(self, name, shift):
         b, view = self.buffer, self.view
         if shift:
-            name = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
-                    "BACKSPACE": "DELETE", "TAB": "UNTAB"}.get(name, name)
+            name = SHIFTED.get(name, name)
         if name != "ESCAPE":  # the menu can go on copying
             self.taking = None
         page = max(1, view.rows - 1)

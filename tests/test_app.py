@@ -458,6 +458,111 @@ __app_export__ = Mine
         self.assertEqual((len(fake.started), app.program.line, app.program.state), (before, 2, "error"))
         self.assertIn("Enter: line 2", screen_words(app))
 
+    def console(self, *texts):
+        """Type lines, each with Enter. Returns the text of the screen's lines."""
+        for text in texts:
+            typed(text + "\n")
+            self.finish()
+        self.app.changed = True
+        return [t for t, _ in self.app.panel.rows(80, 28)[0]]
+
+    def test_console_after_a_run(self):
+        app = self.app
+        self.write_and_run("total = 42\nprint('ran')")
+        key("K", ctrl=True)
+        self.assertEqual(self.console("total + 1"), ["ran", ">>> total + 1", "43", ">>>  "])
+        self.assertIn("Console: p.py", screen_words(app))
+        key("ESCAPE")
+        self.assertIsNone(app.panel)
+        key("ESCAPE")
+        pick(app, "Console")
+        self.assertEqual(self.console("_"), ["ran", ">>> total + 1", "43", ">>> _", "43", ">>>  "])
+        key("R", ctrl=True)
+        self.finish()
+        key("K", ctrl=True)
+        self.assertIn("NameError", " ".join(self.console("_")))
+
+    def test_console_blocks_and_indents(self):
+        app = self.app
+        key("K", ctrl=True)
+        self.assertEqual(app.panel.title(), "Console")
+        typed("for i in (1, 2):\n")
+        self.assertEqual(app.panel.typed, "for i in (1, 2):\n    ")
+        typed("if i > 1:\nprint(i * 5)\n")
+        self.assertTrue(app.panel.typed.endswith("print(i * 5)\n        "))
+        key("BACKSPACE")
+        self.assertTrue(app.panel.typed.endswith("print(i * 5)\n    "))
+        self.assertEqual(self.console(""), [">>> for i in (1, 2):", "...     if i > 1:", "...         print(i * 5)",
+                                            "10", ">>>  "])
+        self.assertEqual(self.console("sum((1,", "2))")[-4:], [">>> sum((1,", "... 2))", "3", ">>>  "])
+
+    def test_console_history_and_moving(self):
+        app = self.app
+        key("K", ctrl=True)
+        page = app.panel
+        self.console("a = 1", "if a:", "a = 2", "")
+        typed("dra")
+        key("UP")
+        self.assertEqual(page.typed, "if a:\n    a = 2")  # the whole block
+        key("UP")
+        self.assertEqual((page.typed, page.at), ("if a:\n    a = 2", 5))  # within it first
+        key("UP")
+        self.assertEqual(page.typed, "a = 1")
+        key("UP")
+        self.assertEqual(page.typed, "a = 1")
+        for n in range(2):
+            key("DOWN")
+        self.assertEqual(page.typed, "dra")
+        for n in range(9):
+            key("LEFT")
+        typed("x")
+        key("RIGHT")
+        key("BACKSPACE", shift=True)
+        self.assertEqual(page.typed, "xda")
+        key("RIGHT", shift=True)
+        key("BACKSPACE")
+        self.assertEqual(page.typed, "xd")
+        settle(app)
+        self.assertEqual(page.rows(20, 8)[1][1], 6)
+
+    def test_console_shows_the_cursor_in_a_long_entry(self):
+        app = self.app
+        key("K", ctrl=True)
+        page = app.panel
+        page._type("x" * 400)
+        self.assertEqual(page.rows(20, 8)[1], (7, 4))
+        page.at = 0
+        shown, cursor = page.rows(20, 8)
+        self.assertEqual((shown[cursor[0]][0][:5], cursor[1]), (">>> x", 4))
+        for size in (15, 20, 26, 80):
+            for n in range(0, 100):
+                page._type("y" * n)
+                shown, cursor = page.rows(size, 6)
+                self.assertTrue(cursor and cursor[1] <= len(shown[cursor[0]][0]) - 1, (size, n))
+
+    def test_console_with_a_badge_apps_classes(self):
+        app = self.app
+        self.write_and_run(self.APP)
+        fake.started[-1].minimise()
+        key("K", ctrl=True)
+        words = self.console("Mine.__name__")
+        self.assertEqual(words, ["loading", ">>> Mine.__name__", "'Mine'", ">>>  "])
+
+    def test_clearing_the_console(self):
+        app = self.app
+        self.write_and_run("x = 1")
+        key("ESCAPE")
+        app._menu()
+        pick(app, "Clear console")
+        self.assertEqual((app.program, app.message), (None, "Console cleared"))
+        app._menu()
+        self.assertFalse([i for i in app.panel.items if i[0] in ("Clear console", "Output")])
+
+    def test_ctrl_letters_are_not_typed_in_a_prompt(self):
+        key("L", ctrl=True)
+        key("C", ctrl=True)
+        self.assertEqual(self.app.panel.text, "")
+
     # ---- the monitor -----------------------------------------------------
 
     def test_monitor_is_off_until_asked_for(self):

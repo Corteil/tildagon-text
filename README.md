@@ -5,8 +5,8 @@ the Keebdexpansion keyboard. It shows on the badge, or on a monitor through the
 [HDMI hexpansion](https://github.com/Corteil/tildagon-HDMI-hextension) as 80×30 characters.
 [Design](https://claude.ai/artifact/8DSuyHEVqHs5wAhtLJG4rQ).
 
-**Status: new, not released.** It edits, saves, opens and runs files. Running has only been tested on a
-computer so far. A console comes next.
+**Status: new, not released.** It edits, saves, opens and runs files. Running and the console have only
+been tested on a computer so far.
 
 - Opens any text file up to 100 KB, on the badge or an SD card
 - Python: colours, line numbers, and indents after a line ending in `:`
@@ -17,13 +17,14 @@ computer so far. A console comes next.
 
 | Key | Does |
 |---|---|
-| Escape, or badge C | Menu: Run, Output, Save, Undo, Redo, Copy line, Cut line, Paste, Find, Find next, Go to line, Save as, Open, New, Settings, Monitor, Keys, Leave |
+| Escape, or badge C | Menu: Run, Output, Console, Save, Undo, Redo, Copy line, Cut line, Paste, Find, Find next, Go to line, Save as, Open, New, Settings, Monitor, Keys, Leave |
 | Arrows | Move |
 | Shift + Left / Right | Start / end of the line |
 | Shift + Up / Down, Triangle / Cross, badge A / D | Page up / down |
 | Shift + Backspace | Delete forwards |
 | Tab, Shift + Tab | Indent, and back |
 | Ctrl + R | Run |
+| Ctrl + K | Console |
 | Ctrl + Z | Undo, a word of typing at a time, up to 100 steps |
 | Ctrl + Y, Ctrl + Shift + Z | Redo |
 | Ctrl + C, Ctrl + X | Copy or cut the line. Again straight away: the next line too |
@@ -50,6 +51,18 @@ the arrows and page keys scroll back through the last 300 lines. After an error,
 - `asyncio` only works in a badge app: the badge has one list of tasks, which a plain program would take over.
 - A plain program should leave the screen alone: the editor is drawing on it.
 - What an imported module prints goes to USB, not to the output page.
+
+## Console
+
+**Console** in the menu, or Ctrl + K, gives a `>>>` prompt with the variables and functions of the file last
+run, even if it stopped with an error. Without one it starts empty, and imports from the folder last used.
+
+- After a line that isn't finished, `...` asks for more, indented for you. As in normal Python, an empty line
+  ends a block; an open bracket or triple quote ends when it is closed.
+- Up and Down bring back what was entered, a whole block at a time. Shift + Up / Down or the page keys scroll.
+- Escape stops a line that is running, with the same limits as Run, or goes back to the editor.
+- **Clear console** in the menu frees the memory of the variables. Running a file does too.
+- `help()` prints to USB, not here.
 
 ## Monitor
 
