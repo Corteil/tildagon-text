@@ -31,6 +31,7 @@ PAUSE_MS = 300  # with a monitor, the badge's own screen waits for a pause in th
 REPEAT = ("UP", "DOWN", "LEFT", "RIGHT", "BACKSPACE", "DELETE", "TRIANGLE", "CROSS")
 PAGES = {"PAGEUP": "TRIANGLE", "PAGEDOWN": "CROSS"}  # a USB keyboard has keys for them
 WHEEL_LINES = 3
+DRAG_MS = 80     # dragging at the edge of the text scrolls this often
 MOUSE_STEPS = 2  # of the mouse to a pixel of the monitor: across it in 1280
 REPEAT_AFTER, REPEAT_EVERY = 450, 70
 PANEL_ROWS, PANEL_COLS = 8, 21
@@ -141,6 +142,9 @@ class TildaTextApp(app.App):
         self.blink_from = time.ticks_ms()
         self.blink = False
         self.clip = []          # the lines copied or cut
+        self.clip_part = False  # they were a selection, so not whole lines
+        self.drag = None        # (row, col) where the mouse button went down in the text, while it is
+        self.drag_at = 0        # when dragging at the edge last scrolled
         self.taking = None      # how the last copy or cut left things, while it can go on
         self.sought = ""        # what was last looked for
         self.stale = False      # the badge's screen is behind the monitor
@@ -231,6 +235,7 @@ class TildaTextApp(app.App):
         elif event.app is self:
             self.held = None
             self.shift = self.ctrl = self.fn = self.logo = False
+            self.drag = None
             self._close_monitor()
 
     def _pushed(self, event):
@@ -240,6 +245,7 @@ class TildaTextApp(app.App):
     def _back_in_front(self):
         self.held = None
         self.shift = self.ctrl = self.fn = self.logo = False
+        self.drag = None
         self.pressed.clear()
         self.changed = True
         if self.options["monitor"] == "ON":
@@ -253,6 +259,7 @@ class TildaTextApp(app.App):
 
     def _new_view(self):
         self.view = View(self.buffer, 20, 8)
+        self.drag = self.buffer.anchor = None  # the badge's screen doesn't show a selection
         self._fit()
         self.changed = True
 
@@ -373,40 +380,59 @@ class TildaTextApp(app.App):
         """The last thing done was the same: another line joins the ones taken."""
         return self.taking is not None and self.taking == self._place(kind)
 
+    def _take_selection(self, what):
+        """Copy the selected text. False if there isn't any."""
+        if not self.buffer.selection():
+            return False
+        self.clip, self.clip_part, self.taking = self.buffer.selected(), True, None
+        self._say_clip(what)
+        return True
+
     def copy(self):
         self._close_panel()
         b = self.buffer
+        if self._take_selection("copied"):
+            return
         more = self._goes_on("copy")
         at = b.row + (len(self.clip) if more else 0)
         if at >= len(b.lines):
             self._say("No more lines")
             return
         # a new list: an undo step may still hold the old one
-        self.clip = (self.clip if more else []) + [b.lines[at]]
+        self.clip, self.clip_part = (self.clip if more else []) + [b.lines[at]], False
         self.taking = self._place("copy")
-        self._say_lines("copied")
+        self._say_clip("copied")
 
     def cut(self):
         self._close_panel()
         b = self.buffer
+        if self._take_selection("cut"):
+            b.replace([""])
+            self.view.want = None
+            return
         more = self._goes_on("cut")
         if (more and self.at_end) or b.lines == [""]:
             self._say("No more lines" if more else "Nothing to cut")
             return
         self.at_end = b.row == len(b.lines) - 1  # the cursor goes to the line above
-        self.clip = (self.clip if more else []) + [b.cut_line()]
+        self.clip, self.clip_part = (self.clip if more else []) + [b.cut_line()], False
         self.taking = self._place("cut")
         self.view.want = None
-        self._say_lines("cut")
+        self._say_clip("cut")
 
     def paste(self):
         self._close_panel()
         if not self.clip:
             self._say("Nothing to paste")
             return
-        self.buffer.paste(self.clip)
+        if self.clip_part:
+            self.buffer.replace(self.clip)
+        elif self.buffer.selection():
+            self.buffer.replace(self.clip + [""])
+        else:
+            self.buffer.paste(self.clip)
         self.view.want = None
-        self._say_lines("pasted")
+        self._say_clip("pasted")
 
     def find(self):
         def done(text):
@@ -430,6 +456,7 @@ class TildaTextApp(app.App):
         self._close_panel()
         b = self.buffer
         before = b.row, b.col
+        b.anchor = None
         found = b.find(self.sought, here)
         if not found:
             self._say("Not found")
@@ -446,13 +473,16 @@ class TildaTextApp(app.App):
                 return
             self._close_panel()
             if text:
+                self.buffer.anchor = None
                 self.buffer.go_to(int(text))
                 self.taking = self.view.want = None
         self.panel = Prompt("Line, 1 to %d" % len(self.buffer.lines), "", done, empty="back")
 
-    def _say_lines(self, what):
-        n = len(self.clip)
-        self._say("%d line%s %s" % (n, "" if n == 1 else "s", what))
+    def _say_clip(self, what):
+        n, kind = len(self.clip), "line"
+        if self.clip_part and n == 1:
+            n, kind = len(self.clip[0]), "character"
+        self._say("%d %s%s %s" % (n, kind, "" if n == 1 else "s", what))
 
     def complete(self):
         """Finish the word before the cursor. False if there isn't one."""
@@ -579,6 +609,7 @@ class TildaTextApp(app.App):
             self._say("Open that file first")
             return
         self._close_panel()
+        b.anchor = None
         b.row = min(p.line, len(b.lines)) - 1
         b.col = 0
         b.home()
@@ -642,8 +673,11 @@ class TildaTextApp(app.App):
             items.append(("Redo", lambda: self.undo(True)))
         at = len(items)  # to go on copying or cutting: that line
         copying, cutting = self._goes_on("copy"), self._goes_on("cut")
-        items.append(("Copy next line" if copying else "Copy line", self.copy))
-        items.append(("Cut next line" if cutting else "Cut line", self.cut))
+        if b.selection():
+            items += [("Copy selection", self.copy), ("Cut selection", self.cut)]
+        else:
+            items.append(("Copy next line" if copying else "Copy line", self.copy))
+            items.append(("Cut next line" if cutting else "Cut line", self.cut))
         if self.clip:
             items.append(("Paste", self.paste))
         if b.python and b.lines[b.row][:b.col][-1:].strip():  # for a keyboard without Tab
@@ -676,6 +710,8 @@ class TildaTextApp(app.App):
 
     def _up(self, event):
         name = event.button.name
+        if name == "CLICK":
+            self.drag = None
         for kind in ("CONFIRM", "CANCEL"):
             if BUTTON_TYPES[kind] in event.button:
                 self.pressed.pop(kind, None)
@@ -700,6 +736,7 @@ class TildaTextApp(app.App):
             self._badge_button(button)
             return
         if self.monitor:
+            self.drag = None
             self.monitor.pointer = None  # out of the way of the typing, until the mouse moves
         name = PAGES.get(button.name, button.name)
         if name == "SHIFT":  # sent just before the key it goes with
@@ -731,8 +768,16 @@ class TildaTextApp(app.App):
 
     def _mouse_moved(self, event):
         """The pointer, only on the monitor."""
-        if not self.monitor or not (event.dx or event.dy):
+        if not self.monitor:
             return
+        if event.dx or event.dy:
+            self._move_pointer(event)
+            if self.drag:
+                self._drag_on()
+        if not event.buttons & 1:
+            self.drag = None
+
+    def _move_pointer(self, event):
         from .monitor import CELL_H, CELL_W, COLS, ROWS
         wide, high = COLS * CELL_W * MOUSE_STEPS, ROWS * CELL_H * MOUSE_STEPS
         if self.mouse_x is None:
@@ -744,6 +789,27 @@ class TildaTextApp(app.App):
     def _show_pointer(self):
         from .monitor import CELL_H, CELL_W
         self.monitor.pointer = (self.mouse_y // (CELL_H * MOUSE_STEPS), self.mouse_x // (CELL_W * MOUSE_STEPS))
+
+    def _drag_on(self):
+        """Select from where the button went down to the pointer. At an edge, a bit beyond it."""
+        from .monitor import COLS
+        b = self.buffer
+        if self.panel:  # opened meanwhile
+            self.drag = None
+            return
+        row, col = self.monitor.pointer
+        before = b.row, b.col
+        self.view.click(row - 1, (-1 if col == 0 else COLS if col == COLS - 1 else col) - self.gutter, True)
+        b.anchor = self.drag if self.drag != (b.row, b.col) else None
+        self.drag_at = time.ticks_ms()
+        if before != (b.row, b.col):
+            self.blink_from = self.drag_at
+            self.changed = True
+
+    def _at_edge(self):
+        from .monitor import COLS, ROWS
+        row, col = self.monitor.pointer
+        return row in (0, ROWS - 1) or not self.buffer.wrap and (col < max(1, self.gutter) or col == COLS - 1)
 
     def _click(self):
         """The left button, at the pointer."""
@@ -758,8 +824,10 @@ class TildaTextApp(app.App):
                 self._do_key("ENTER")
         elif not page:
             if 0 < row < ROWS - 1:
-                self.taking = None
+                b = self.buffer
+                self.taking = b.anchor = None
                 self.view.click(row - 1, col - self.gutter)
+                self.drag = (b.row, b.col)
                 self.changed = True
         elif isinstance(page, Menu) and self.monitor.box and not self.changed:  # the menu on the screen
             top, left, wide, lines = self.monitor.box
@@ -873,6 +941,8 @@ class TildaTextApp(app.App):
         b = self.buffer
         if name == "Z":  # with shift
             name = "y"
+        if name in ("UP", "DOWN", "LEFT", "RIGHT"):
+            b.anchor = None
         action = {"z": self.undo, "y": lambda: self.undo(True), "r": self.run_file, "k": self.show_console,
                   "c": self.copy, "x": self.cut, "v": self.paste,
                   "f": self.find, "g": self.find_next, "l": self.go_to_line,
@@ -884,8 +954,32 @@ class TildaTextApp(app.App):
                 self.taking = None
             action()
 
+    def _selection_key(self, name, shift):
+        """A key while text is selected. False: the text isn't any more, so do as usual."""
+        b = self.buffer
+        first, last = b.selection()
+        if len(name) == 1:
+            b.replace([name])
+        elif name in ("BACKSPACE", "DELETE"):
+            b.replace([""])
+        elif name == "ENTER":
+            before = b.lines[first[0]][:first[1]]
+            b.replace(["", before[:len(before) - len(before.lstrip())]])
+        elif name in ("TAB", "UNTAB"):
+            b.indent(shift or name == "UNTAB")
+        elif name in ("LEFT", "RIGHT") and not shift:
+            b.row, b.col = first if name == "LEFT" else last
+            b.anchor = None
+        else:
+            b.anchor = None
+            return False
+        return True
+
     def _edit_key(self, name, shift):
         b, view = self.buffer, self.view
+        if name != "ESCAPE" and b.selection() and self._selection_key(name, shift):
+            self.taking = view.want = None
+            return
         if shift and name in ("TRIANGLE", "CROSS"):
             view.want = self.taking = None
             b.first() if name == "TRIANGLE" else b.last()
@@ -929,6 +1023,9 @@ class TildaTextApp(app.App):
         if self.held and time.ticks_diff(now, self.repeat_at) >= 0:
             self.repeat_at = time.ticks_add(now, REPEAT_EVERY)
             self._do_key(*self.held)
+        if (self.drag and self.monitor and self.monitor.pointer and time.ticks_diff(now, self.drag_at) >= DRAG_MS
+                and self._at_edge()):
+            self._drag_on()
         if self.message and time.ticks_diff(now, self.message_at) >= MESSAGE_MS:
             self.message = ""
             self.changed = True
@@ -961,6 +1058,16 @@ class TildaTextApp(app.App):
 
     def _status(self):
         b = self.buffer
+        selection = b.selection()
+        if selection and not self.message:
+            (row, col), (last, end) = selection
+            if row != last and not end:
+                last -= 1  # up to the end of the line before
+                if row == last:
+                    return "Line %d selected" % (row + 1)
+            if row != last:
+                return "Lines %d to %d selected" % (row + 1, last + 1)
+            return "%d character%s selected" % (end - col, "" if end - col == 1 else "s")
         return self.message or "Line %d of %d, column %d" % (b.row + 1, len(b.lines), b.col + 1)
 
     def _title(self):

@@ -11,6 +11,7 @@ from .textmode import COLS, FULL, MONO, ROWS, TextMode
 INK, BAR, DIM, PICKED = 0x0F, 0x1F, 0x08, 0x70
 KINDS = (0x0F, 0x06, 0x0A, 0x08, 0x0B)  # plain, keyword, string, comment, number
 POINTER, ON_PICKED = 0x70, 0x0F         # the mouse pointer: a block, dark on a picked line
+SELECTED = 0x1F
 CELL_W, CELL_H = 8, 16                  # pixels
 TEXT_ROWS = ROWS - 2                    # between the bars at the top and bottom
 
@@ -52,7 +53,7 @@ def bar(text, colour=BAR):
 
 
 def build(row):
-    """The 160 bytes for ("bar", text, colour), ("text", number, pieces, gutter), or either
+    """The 160 bytes for ("bar", text, colour), ("text", number, pieces, gutter[, selected]), or either
     of them in ("box", row, column, text, colour)."""
     kind = row[0]
     if kind == "bar":
@@ -60,10 +61,13 @@ def build(row):
         _fill(cells, 0, row[1], row[2])
     elif kind == "text":
         cells = bytearray(bytes((32, INK)) * COLS)
-        _, number, pieces, gutter = row
+        _, number, pieces, gutter = row[:4]
         _fill(cells, 0, number, DIM)
         for col, text, colour in pieces:
             _fill(cells, (gutter + col) * 2, text, KINDS[colour])
+        if len(row) > 4:  # (from, to): the columns selected
+            for i in range((gutter + row[4][0]) * 2 + 1, (gutter + row[4][1]) * 2, 2):
+                cells[i] = SELECTED
     else:
         cells = build(row[1])
         _fill(cells, row[2] * 2, row[3], row[4])
@@ -72,7 +76,7 @@ def build(row):
 
 def _same(a, b):
     """Is it the same text, whatever its line number?"""
-    return a is not None and b is not None and a[0] == b[0] == "text" and a[2] == b[2]
+    return a is not None and b is not None and a[0] == b[0] == "text" and a[2] == b[2] and a[4:] == b[4:]
 
 
 class Monitor:
@@ -180,10 +184,22 @@ class Monitor:
         self.screen.close()
 
 
+def _selected(selection, line, start, end, length, cols):
+    """The columns selected in a row that shows start to end of a line, or None. The end of
+    a line counts as a character, so an empty line shows that it is selected."""
+    (first, a), (last, b) = selection
+    if not first <= line <= last:
+        return None
+    a = max(a if line == first else 0, start)
+    b = min(b if line == last else length + 1, end if end < length else start + cols)
+    return (a - start, b - start) if a < b else None
+
+
 def layout(buffer, view, gutter, title, status, panel=None):
     """The 30 rows for the editor, the cursor, and where the panel's lines are: (row, column,
     width, how many). panel: (title, lines, picked, cursor)."""
     shown, cursor = view.shown()
+    selection = buffer.selection()
     rows = [bar(title)]
     for n in range(TEXT_ROWS):
         if n >= len(shown):
@@ -201,7 +217,8 @@ def layout(buffer, view, gutter, title, status, panel=None):
             if len(buffer.cuts) >= 80:
                 buffer.cuts.clear()
             pieces = buffer.cuts[key] = tuple(cut(buffer.pieces(text, quote), start, end))
-        rows.append(("text", number, pieces, gutter))
+        part = selection and _selected(selection, line, start, end, len(text), view.cols)
+        rows.append(("text", number, pieces, gutter, part) if part else ("text", number, pieces, gutter))
     rows.append(bar(status))
     cursor = (cursor[0] + 1, cursor[1] + gutter) if cursor else None
     box = None

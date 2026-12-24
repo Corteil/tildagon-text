@@ -846,6 +846,193 @@ __app_export__ = Mine
         fake.click()
         self.assertEqual(app.buffer.col, left + 3)
 
+    def drag(self, *places):
+        """Press at the first (row, column) of the monitor and let go at the last."""
+        app = self.app
+        self.pointing(*places[0])
+        fake.hold(True)
+        for (row, col), (to, x) in zip(places, places[1:]):
+            fake.emit(fake.Mouse((x - col) * 16, (to - row) * 32, 1))
+            settle(app)
+        fake.emit(fake.Mouse())
+        fake.hold(False)
+        settle(app)
+
+    def start(self, text, path="/a.py"):
+        app = self.app
+        app._edit(Buffer(text, path))
+        app._switch_monitor()
+        settle(app)
+        return app.buffer, app.gutter
+
+    def picked_out(self):
+        """The characters shown as selected, row by row."""
+        while self.app.monitor.pump():
+            pass
+        self.app.monitor._lift()
+        out = []
+        for row in Screen.made[-1].grid[1:29]:
+            text = "".join(chr(row[c]) for c in range(0, 160, 2) if row[c + 1] == monitor.SELECTED)
+            if text:
+                out.append(text)
+        return out
+
+    def test_drag_selects(self):
+        app = self.app
+        b, g = self.start("one two\n\nthree four\nfive")
+        self.drag((1, g + 4), (1, g + 6))
+        self.assertEqual((b.selected(), self.picked_out()), (["tw"], ["tw"]))
+        self.assertIn("2 characters selected", Screen.made[-1].text(29))
+        self.drag((3, g + 5), (2, g + 1), (1, g + 4))  # backwards
+        self.assertEqual((b.selected(), (b.row, b.col)), (["two", "", "three"], (0, 4)))
+        self.assertEqual(self.picked_out(), ["two ", " ", "three"])  # the ends of lines show
+        self.assertIn("Lines 1 to 3 selected", Screen.made[-1].text(29))
+        self.assertIsNone(app.drag)
+        fake.emit(fake.Mouse(100, 100))  # let go: moving on selects no more
+        settle(app)
+        self.assertEqual(b.selected(), ["two", "", "three"])
+        self.pointing(4, g + 1)
+        fake.click()
+        settle(app)
+        self.assertEqual((b.selection(), self.picked_out()), (None, []))
+
+    def test_a_click_that_hardly_moves_selects_nothing(self):
+        app = self.app
+        b, g = self.start("one two")
+        self.pointing(1, g + 2)
+        fake.hold(True)
+        fake.emit(fake.Mouse(1, 0, 1))
+        fake.hold(False)
+        key("RIGHT")
+        key("RIGHT")
+        self.assertIsNone(b.selection())
+
+    def test_keys_with_a_selection(self):
+        for name, shift, lines, at in (("x", False, ["ox", "  hree"], (0, 2)), ("BACKSPACE", False, None, (0, 1)),
+                                       ("DELETE", False, None, (0, 1)), ("LEFT", False, 0, (0, 1)),
+                                       ("RIGHT", False, 0, (1, 3)), ("HOME", False, 0, (1, 2)),
+                                       ("ENTER", False, ["o", "hree"], (1, 0)),
+                                       ("TAB", False, ["    one", "      three"], (1, 11)),
+                                       ("TAB", True, ["one", "three"], (1, 5))):
+            b, g = self.start("one\n  three")
+            self.drag((1, g + 1), (2, g + 3))
+            key(name.upper(), shift=shift)
+            if name == "x":
+                lines = ["oxhree"]
+            elif lines is None:
+                lines = ["ohree"]
+            self.assertEqual((b.lines, (b.row, b.col)), (lines or ["one", "  three"], at), name)
+            if name != "TAB":
+                self.assertIsNone(b.selection(), name)
+            if lines != 0:
+                key("Z", ctrl=True)
+                self.assertEqual(b.lines, ["one", "  three"])
+            self.app._switch_monitor()
+
+    def test_copy_cut_and_paste_a_selection(self):
+        app = self.app
+        b, g = self.start("one two\nthree")
+        self.drag((1, g), (1, g + 3))
+        key("C", ctrl=True)
+        self.assertEqual((app.message, b.selected()), ("3 characters copied", ["one"]))
+        key("END")
+        key("V", ctrl=True)
+        self.assertEqual((b.lines, app.message), (["one twoone", "three"], "3 characters pasted"))
+        self.drag((1, g + 3), (2, g + 2))
+        key("X", ctrl=True)
+        self.assertEqual((b.lines, app.message), (["oneree"], "2 lines cut"))
+        key("V", ctrl=True)
+        self.assertEqual(b.lines, ["one twoone", "three"])
+        self.drag((1, g), (1, g + 3))
+        key("V", ctrl=True)  # in place of what is selected
+        self.assertEqual(b.lines, [" twoone", "th twoone", "three"])
+        key("C", ctrl=True)  # none selected: whole lines, as before
+        self.assertEqual((app.clip, app.message), (["th twoone"], "1 line copied"))
+        self.drag((1, g), (1, g + 4))
+        key("V", ctrl=True)
+        self.assertEqual(b.lines, ["th twoone", "one", "th twoone", "three"])
+        self.drag((1, g), (1, g + 2))
+        app._menu()
+        pick(app, "Edit")
+        pick(app, "Cut selection")
+        self.assertEqual((b.lines[0], app.clip), (" twoone", ["th"]))
+
+    def test_dragging_past_the_edge_scrolls(self):
+        app = self.app
+        b, g = self.start("".join("line %d\n" % n for n in range(100)))
+        self.pointing(10, g + 2)
+        fake.hold(True)
+        fake.emit(fake.Mouse(0, 5000, 1))
+        for _ in range(200):
+            fake.now[0] += 80
+            settle(app)
+            if b.row == 100:
+                break
+        self.assertEqual((b.selection(), len(self.picked_out())), (((9, 2), (100, 0)), 27))
+        self.check(app, pointer=True)
+        fake.emit(fake.Mouse(0, -5000, 1))
+        for _ in range(200):
+            fake.now[0] += 80
+            settle(app)
+            if b.row == 0:
+                break
+        self.assertEqual(b.selection(), ((0, 2), (9, 2)))
+        fake.hold(False)
+        app._edit(Buffer("z" * 300, "/a.py"))
+        settle(app)
+        self.pointing(1, 20)
+        fake.hold(True)
+        fake.emit(fake.Mouse(5000, 0, 1))
+        for _ in range(200):
+            fake.now[0] += 80
+            settle(app)
+        self.assertEqual(b is not app.buffer and app.buffer.col, 300)
+        fake.emit(fake.Mouse(-5000, 0, 1))
+        for _ in range(200):
+            fake.now[0] += 80
+            settle(app)
+        self.assertEqual((app.buffer.col, app.view.left), (0, 0))
+        fake.hold(False)
+
+    def test_selecting_wrapped_text(self):
+        b, g = self.start("word " * 40, "/a.txt")
+        self.drag((1, 75), (2, 9))
+        self.assertEqual(b.selected(), ["word " + "word word"])
+        self.assertEqual("".join(self.picked_out()), "word word word")
+
+    def test_random_selecting_shows_right(self):
+        rnd = random.Random(6)
+        app = self.app
+        for path in ("/a.py", "/a.txt"):
+            self.start("\n".join("word " * rnd.randrange(30) + "end" for _ in range(60)), path)
+            for n in range(150):
+                self.drag(*[(rnd.randrange(1, 29), rnd.randrange(80)) for _ in range(3)])
+                if rnd.random() < 0.7:
+                    app._do_key(rnd.choice(("x", "BACKSPACE", "TAB", "ENTER", "DOWN", "UP", "CROSS", "TRIANGLE")))
+                    settle(app)
+                b, view = app.buffer, app.view
+                shown = view.shown()[0]
+                selection = b.selection()
+                want = []
+                for line, start, end in shown:
+                    text = b.lines[line] + " "
+                    row = "".join(c for i, c in enumerate(text) if selection and start <= i < start + view.cols
+                                  and (i < end or end >= len(text) - 1) and selection[0] <= (line, i) < selection[1])
+                    if row:
+                        want.append(row)
+                self.assertEqual(self.picked_out(), want)
+                self.check(app, pointer=True)
+            app._switch_monitor()
+
+    def test_leaving_the_monitor_drops_the_selection(self):
+        app = self.app
+        b, g = self.start("one two")
+        self.drag((1, g), (1, g + 3))
+        app._switch_monitor()
+        self.assertIsNone(b.selection())
+        key("x")
+        self.assertIn("one", b.lines[0])
+
     def test_click_in_a_menu(self):
         app = self.app
         app._edit(Buffer("abc"))
@@ -1039,11 +1226,13 @@ __app_export__ = Mine
         settle(app)
         self.assertIn("precious!", screen_words(app))
 
-    def check(self, app):
+    def check(self, app, pointer=False):
         """The monitor shows just what drawing all of it afresh would."""
         while app.monitor.pump():
             pass
         screen = Screen.made[-1]
+        if pointer:
+            app.monitor._lift()
         for i in range(30):
             self.assertEqual(screen.grid[i], monitor.build(app.monitor.want[i]), i)
         if app.panel is None:

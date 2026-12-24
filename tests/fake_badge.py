@@ -168,14 +168,20 @@ class Screen:
 
 
 class Mouse(Event):
-    def __init__(self, dx=0, dy=0):
-        self.dx, self.dy, self.wheel, self.buttons, self.button = dx, dy, 0, 0, None
+    def __init__(self, dx=0, dy=0, buttons=0):
+        self.dx, self.dy, self.wheel, self.buttons, self.button = dx, dy, 0, buttons, None
 
 
 def click(name="CLICK", parent="CONFIRM"):
     b = Button(name, "Mouse", TYPES[parent])
     emit(Down(b))
     emit(Up(b))
+
+
+def hold(down):
+    """The left button down, or up."""
+    b = Button("CLICK", "Mouse", TYPES["CONFIRM"])
+    emit(Down(b) if down else Up(b))
 
 
 module("app", App=App)

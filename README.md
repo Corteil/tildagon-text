@@ -57,6 +57,10 @@ On the monitor the mouse also has a pointer, a highlighted character. Click in t
 on a menu line to pick it, beside a menu to go back, or on the bottom line to do what it says (as in
 "Escape: menu"). Typing hides the pointer until the mouse moves. The badge's own screen has none.
 
+Drag to select text, past the top, bottom or side to scroll. Then typing or Paste replaces it, Backspace or Delete
+removes it, Copy and Cut take just that, and Tab or Shift + Tab moves its lines in or out. An arrow key or a
+click lets it go. With nothing selected, Copy and Cut take whole lines.
+
 ## Running a file
 
 **Run** in the menu, or Ctrl + R, saves the file and runs it. The output page shows what it prints;

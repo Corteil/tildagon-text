@@ -33,6 +33,7 @@ class Buffer:
             lines = [line[:-1] for line in lines[:-1]] + lines[-1:]
         self.lines = lines
         self.row = self.col = 0
+        self.anchor = None  # (row, col): the text from there to the cursor is selected
         self.modified = False
         self.undos, self.redos = [], []  # _Steps, the latest last
         self.kept = 0
@@ -104,6 +105,7 @@ class Buffer:
         """`old` lines at row are about to become `new` lines. Typing, and rubbing out, go on
         as one step until the next word starts. Changes with no char stand alone."""
         at = (self.row, self.col)
+        self.anchor = None  # its place may not be there any more
         self.redos = []
         last = self.undos[-1] if self.undos else None
         if (char and last and last.char and last.kind == kind and last.row == row and last.after == at
@@ -122,6 +124,7 @@ class Buffer:
 
     def _swap(self, step):
         """Put a step's lines back. Returns the step that reverses that."""
+        self.anchor = None
         old = self.lines[step.row:step.row + step.count]
         back = _Step(step.kind, step.row, old, len(step.lines), step.before)
         back.after = step.after
@@ -153,6 +156,54 @@ class Buffer:
         self.kept += step.size
         self.row, self.col = step.after
         return True
+
+    # ---- the selection ---------------------------------------------------
+
+    def selection(self):
+        """((row, col), (row, col)), the first place first, or None."""
+        at = (self.row, self.col)
+        if self.anchor is None or self.anchor == at:
+            return None
+        return min(self.anchor, at), max(self.anchor, at)
+
+    def selected(self):
+        """The selected text as a list of lines, the first and last perhaps only in part."""
+        (row, col), (last, end) = self.selection()
+        if row == last:
+            return [self.lines[row][col:end]]
+        return [self.lines[row][col:]] + self.lines[row + 1:last] + [self.lines[last][:end]]
+
+    def replace(self, lines):
+        """Put lines, as selected() gives them, in place of the selection, or in at the cursor."""
+        at = (self.row, self.col)
+        (row, col), (last, end) = self.selection() or (at, at)
+        new = list(lines)
+        new[0] = self.lines[row][:col] + new[0]
+        cursor = len(new[-1])
+        new[-1] += self.lines[last][end:]
+        self._about_to("replace", row, last - row + 1, len(new))
+        self._replace(row, last - row + 1, new)
+        self.row, self.col = row + len(new) - 1, cursor
+        self._done()
+
+    def indent(self, out=False):
+        """Move the selected lines a step in, or out, and select them whole."""
+        (row, _), (last, end) = self.selection()
+        if last > row and not end:
+            last -= 1  # none of that line is selected
+        new = []
+        for line in self.lines[row:last + 1]:
+            if out:
+                line = line[min(INDENT, len(line) - len(line.lstrip(" "))):]
+            elif line:
+                line = " " * INDENT + line
+            new.append(line)
+        if new != self.lines[row:last + 1]:
+            self._about_to("indent", row, len(new), len(new))
+            self._replace(row, len(new), new)
+            self.row, self.col = last, len(new[-1])
+            self._done()
+            self.anchor = (row, 0)
 
     # ---- changes ---------------------------------------------------------
 
@@ -389,21 +440,28 @@ class View:
         elif x >= self.left + self.cols:
             self.left = x - self.cols + 1 + self.cols // 4
 
-    def click(self, row, col):
-        """The cursor to a place on the screen, or the nearest there is in the text."""
+    def click(self, row, col, past=False):
+        """The cursor to a place on the screen, or the nearest there is in the text. past: the
+        row above the screen (-1), the one below, and the columns beside it count too."""
         b = self.buffer
         shown = self.shown()[0]
         self.want = None
-        if row >= len(shown):
+        if 0 <= row < len(shown):
+            line, start, _ = shown[row]
+        elif past and (row < 0 or len(shown) == self.rows):
+            line, sub = self._step(self.top[0], self.top[1], row)
+            start = self.starts(b.lines[line])[sub] if b.wrap else self.left
+        else:
             b.last()
             return
-        line, start, _ = shown[row]
+        if not past or b.wrap:
+            col = max(0, col)
         end = len(b.lines[line])
         for s in self.starts(b.lines[line]):
             if s > start:
                 end = s - 1  # the row's last place: the next belongs to the row below
                 break
-        b.row, b.col = line, min(start + max(0, col), end)
+        b.row, b.col = line, min(max(0, start + col), end)
 
     def shown(self):
         """[(line, start, end)] for the rows on the screen, fewer at the end of the text,

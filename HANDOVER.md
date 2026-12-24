@@ -44,6 +44,8 @@
      Delete, £ in the UK layout, the raspberry key as the logo key, the wheel, both mouse buttons.
    - The mouse pointer on the monitor: its speed (`MOUSE_STEPS` in `app.py`), how smoothly it follows, and whether
      it shows well in each colour style. Clicks in the text, menus, the output page and the bottom line.
+   - Dragging to select: whether it keeps up, the scrolling speed past an edge (`DRAG_MS`), the colour (`SELECTED` in
+     `monitor.py`) in each style, and copy, cut and paste of part of a line.
 
 ## MicroPython for Linux
 

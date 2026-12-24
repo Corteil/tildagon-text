@@ -59,6 +59,45 @@ class UndoTest(unittest.TestCase):
                 self.assertEqual(b.kept, sum(step.size for step in b.undos))
                 texts = texts[:len(b.undos)]
 
+    def test_replacing_a_selection(self):
+        rnd = random.Random(5)
+        for n in range(400):
+            text = "".join(rnd.choice("ab \n\"") for _ in range(rnd.randrange(30)))
+            b = Buffer(text, rnd.choice(("/a.py", "/a.txt")))
+            b.quote_at(len(b.lines) - 1)
+            places = [(r, c) for r, line in enumerate(b.lines) for c in range(len(line) + 1)]
+            i, j = rnd.randrange(len(places)), rnd.randrange(len(places))
+            b.anchor, (b.row, b.col) = places[i], places[j]
+            i, j = min(i, j), max(i, j)
+            if i != j:
+                self.assertEqual("\n".join(b.selected()), text[i:j])
+            else:
+                self.assertIsNone(b.selection())
+            new = rnd.choice(("", "x", "x\ny", "\n", '"""\n'))
+            b.replace(new.split("\n"))
+            after = text[:i] + new + text[j:]
+            self.assertEqual("\n".join(b.lines), after)
+            self.assertEqual(len("\n".join(b.lines[:b.row] + [b.lines[b.row][:b.col]])), i + len(new))
+            self.assertIsNone(b.anchor)
+            fresh = Buffer(after, b.path)
+            last = len(b.lines) - 1
+            self.assertEqual([b.quote_at(k) for k in range(last + 1)], [fresh.quote_at(k) for k in range(last + 1)])
+            b.undo()
+            self.assertEqual("\n".join(b.lines), text)
+            b.redo()
+            self.assertEqual("\n".join(b.lines), after)
+
+    def test_indenting_a_selection(self):
+        b = Buffer("a\n\n  b\nc", "/a.py")
+        b.anchor, b.row, b.col = (0, 1), 3, 0  # nothing of the last line
+        b.indent()
+        self.assertEqual((b.lines, b.selection()), (["    a", "", "      b", "c"], ((0, 0), (2, 7))))
+        b.indent(True)
+        b.indent(True)
+        self.assertEqual(b.lines, ["a", "", "b", "c"])
+        b.undo()
+        self.assertEqual(b.lines, ["a", "", "  b", "c"])
+
     def test_cut_and_paste_lines(self):
         b = Buffer("a\nb\nc")
         b.row, b.col = 2, 1
