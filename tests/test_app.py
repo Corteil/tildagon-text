@@ -1344,6 +1344,51 @@ __app_export__ = Mine
         self.assertIsNone(page.chosen())
         self.assertEqual(self.picked_out(), [])
 
+    def test_selecting_pauses_the_output(self):
+        app = self.app
+        page = self.output("for i in range(60): print('line', i)\ninput()")
+        out, n = page.program.out, [0]
+        page.program.asking = False  # as if it were still printing
+
+        def more():
+            for _ in range(7):
+                out.write("more %d\n" % n[0])
+                n[0] += 1
+            fake.now[0] += 1000
+            settle(app)
+            return page.rows(80, 28)[0][0][0], page.rows(80, 28)[0][-1][0]
+        self.assertEqual(more()[1], "more 6")
+        self.pointing(10, 0)
+        fake.click()  # a click alone doesn't pause
+        self.assertEqual(more()[1], "more 13")
+        for how in ("copy", "escape", "click"):
+            top = page.rows(80, 28)[0][0][0]
+            self.pointing(10, 0)
+            fake.hold(True)
+            self.assertEqual(more()[0], top)  # from the button going down
+            fake.emit(fake.Mouse(16 * 3, 0, 1))
+            fake.emit(fake.Mouse())
+            fake.hold(False)
+            self.assertEqual([more()[0], more()[0]], [top, top])
+            self.assertEqual(page.chosen(), "3 characters selected, paused")
+            if how == "copy":
+                key("C", ctrl=True)
+            elif how == "escape":
+                key("ESCAPE")
+                self.assertFalse(page.program.stopping)  # only the selection
+            else:
+                self.pointing(10, 0)
+                fake.click()
+            self.assertEqual(more()[1], "more %d" % (n[0] - 1))  # on to the end again
+        key("TRIANGLE")
+        top = page.rows(80, 28)[0][0][0]
+        self.pointing(10, 0)
+        fake.click()
+        fake.click()
+        key("C", ctrl=True)
+        self.assertEqual(more()[0], top)  # scrolled back by hand: it stays
+        page.program.stop()
+
     def test_dragging_past_the_output(self):
         page = self.output("for i in range(60): print('line', i)")
         self.pointing(1, 0)

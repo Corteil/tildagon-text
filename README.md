@@ -63,6 +63,7 @@ on a menu line to pick it, beside a menu to go back, or on the bottom line to do
 Drag to select text, past the top, bottom or side to scroll. Double click to select a word.
 
 Text on the output and console pages can be selected the same way, on the monitor, and copied with Ctrl + C.
+The output holds still meanwhile, though the program runs on; copying, Escape or a click lets it move again.
 Ctrl + V in the console or at an `input()` pastes; nothing runs until Enter.
 
 With text selected, with the mouse or with Shift + arrows, typing or Paste replaces it, Backspace or Delete

@@ -831,7 +831,7 @@ class TildaTextApp(app.App):
     def _up(self, event):
         name = event.button.name
         if name == "CLICK":
-            self.drag = None
+            self._drop()
         for kind in ("CONFIRM", "CANCEL"):
             if BUTTON_TYPES[kind] in event.button:
                 self.pressed.pop(kind, None)
@@ -895,7 +895,13 @@ class TildaTextApp(app.App):
             if self.drag:
                 self._drag_on()
         if not event.buttons & 1:
-            self.drag = None
+            self._drop()
+
+    def _drop(self):
+        """The mouse button is up."""
+        self.drag = None
+        if self.panel and self.panel.full:
+            self.panel.let_go()
 
     def _move_pointer(self, event):
         from .monitor import CELL_H, CELL_W, COLS, ROWS
@@ -1033,7 +1039,9 @@ class TildaTextApp(app.App):
             if name in SHAPES and not ctrl and self._shape_key(name, shift):
                 pass
             elif self.panel:
-                if name == "ESCAPE":
+                if name == "ESCAPE" and self.panel.full and self.panel.selection():
+                    self.panel.anchor = None  # first this, then stop or go back
+                elif name == "ESCAPE":
                     (self.panel.back or self._close_panel)()
                 elif ctrl and self.panel.full and name.lower() in ("r", "k"):
                     self.run_file() if name.lower() == "r" else self.show_console()
@@ -1042,6 +1050,7 @@ class TildaTextApp(app.App):
                     if text:
                         self.clip, self.clip_part, self.taking = text, True, None
                         self._say_clip("copied")
+                        self.panel.anchor = None  # and the output moves on
                     else:
                         self._say("Nothing selected")
                 elif ctrl and self.panel.full and name.lower() == "v":

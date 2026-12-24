@@ -17,6 +17,7 @@ class OutputPage:
         self.cols = self.page = 20
         self.seen = program.out.count
         self.places = []             # of each row shown: (line, the column it starts at, the line's length)
+        self.paused = False  # held still for the selection; it goes back to the end afterwards
         self.anchor = self.end = None  # (line, column) the selection goes between. Lines are
         # counted from the start of the output, so more of it doesn't move the selection
 
@@ -55,6 +56,7 @@ class OutputPage:
     def scroll(self, rows):
         """Back by this many rows, or on if negative."""
         self.up = max(0, self.up + rows)
+        self.paused = False
 
     def _takes_arrows(self):
         return False
@@ -98,6 +100,20 @@ class OutputPage:
             self.rows(self.cols, rows)
         self.anchor, self.end = start, self._place(row, col)
 
+    def let_go(self):
+        """The mouse button came up: a click alone selects nothing."""
+        if self.anchor == self.end:
+            self.anchor = None
+
+    def _hold(self):
+        """Keep the text still if something is selected, or the button is down to do so."""
+        hold = self.anchor is not None and (self.anchor == self.end or self.selection() is not None)
+        if hold and not self.up:
+            self.paused = True
+        elif self.paused and not hold:
+            self.up, self.paused = 0, False
+        return hold
+
     def selected(self):
         """The selected text as a list of lines; [] if there is none."""
         found = self.selection()
@@ -118,7 +134,8 @@ class OutputPage:
             return None
         (a, col), (b, end) = found
         n, kind = (end - col, "character") if a == b else (b - a + (1 if end else 0), "line")
-        return "%d %s%s selected" % (n, kind, "" if n == 1 else "s")
+        return "%d %s%s selected%s" % (n, kind, "" if n == 1 else "s",
+                                       ", paused" if self.paused and self.program.running() else "")
 
     def marks(self):
         """For each row shown, the columns selected in it, or None."""
@@ -215,7 +232,7 @@ class OutputPage:
         self.cols, self.page = cols, rows
         count = self.program.out.count
         first, lines, before, at = self._everything()
-        if self.up:  # keep the same text in view as more is printed
+        if self._hold() or self.up:  # keep the same text in view as more is printed
             new = min(count - self.seen, before)
             self.up += sum(self._count(text) for text, _ in lines[before - new:before]) if new > 0 else 0
         self.seen = count
