@@ -283,6 +283,64 @@ class AppTest(unittest.TestCase):
         typed("999\n")
         self.assertEqual(app.buffer.row, 199)
 
+    def test_tab_finishes_words(self):
+        app = self.app
+        app._edit(Buffer("speed_x = 1\nspeed_y = 2\nwhi", "a.py"))
+        app.buffer.last()
+        key("TAB")
+        self.assertEqual(app.buffer.lines[2], "while")
+        typed(" ")
+        key("TAB")  # after a space: indents, as before
+        self.assertEqual(app.buffer.lines[2], "while   ")
+        typed("sp")
+        key("TAB")
+        self.assertEqual(app.buffer.lines[2], "while   speed_")
+        key("TAB")
+        self.assertEqual([i[0] for i in app.panel.items], ["speed_x", "speed_y"])
+        self.assertIn("speed_y", screen_words(app))
+        key("ESCAPE")
+        self.assertEqual((app.panel, app.buffer.lines[2]), (None, "while   speed_"))
+        key("TAB")
+        pick(app, "speed_y")
+        self.assertEqual((app.panel, app.buffer.lines[2]), (None, "while   speed_y"))
+        key("TAB")
+        self.assertEqual((app.message, app.buffer.lines[2]), ("Nothing to add", "while   speed_y"))
+        key("ESCAPE")
+        self.assertIn("Complete word", [i[0] for i in app.panel.items])
+        key("ESCAPE")
+        app._edit(Buffer("whi", "a.txt"))
+        app.buffer.last()
+        key("TAB")
+        self.assertEqual(app.buffer.lines, ["whi "])
+
+    def test_tab_knows_the_last_run(self):
+        app = self.app
+        self.write_and_run("import time\nclass A:\n    colour = 1\nmine = A()\n")
+        key("ESCAPE")
+        app.buffer.last()
+        typed("mine.c")
+        key("TAB")
+        self.assertEqual(app.buffer.lines[-1], "mine.colour")
+        app.buffer.newline()
+        typed("time.monoto")
+        key("TAB")
+        self.assertTrue(app.buffer.lines[-1].startswith("time.monotonic"))
+
+    def test_tab_in_the_console(self):
+        app = self.app
+        self.write_and_run("apple = 1\napricot = 2")
+        key("K", ctrl=True)
+        typed("ap")
+        key("TAB")
+        self.assertEqual([i[0] for i in app.panel.items], ["apple", "apricot"])
+        pick(app, "apricot")
+        self.assertIs(app.panel, app.console)
+        self.assertEqual(app.panel.typed, "apricot")
+        self.assertEqual(self.console("")[-3:], [">>> apricot", "2", ">>>  "])
+        typed("if apple:\n")
+        key("TAB")
+        self.assertTrue(app.panel.typed.endswith("\n        "))
+
     # ---- running ---------------------------------------------------------
 
     def finish(self):

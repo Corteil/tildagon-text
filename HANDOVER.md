@@ -16,6 +16,7 @@
 |---|---|
 | `editor.py` | `Buffer` (text, cursor, colours) and `View` (wrapping, scrolling). No badge imports |
 | `highlight.py` | Splits a line of Python into coloured pieces |
+| `complete.py` | What Tab offers. Doesn't use `dir()` on objects: MicroPython's runs their properties |
 | `files.py` | Folders, opening, safe saving |
 | `monitor.py` | The 80×30 screen: sends only the characters that changed |
 | `runner.py` | Runs a program in a thread, or starts a badge app; its output and errors. A console line runs in a new thread with the same variables |
@@ -35,7 +36,8 @@
    - Undo, redo, copy, cut, paste, find and go to line with the real keyboard (Ctrl+Z, Y, C, X, V, F, G, L, K), written 24 December 2026, computer tests only.
    - The console (Ctrl+K): a line, a block, an error, `input()`, Escape on `time.sleep(100)`. How long a short
      line takes to answer, and the free memory after many lines.
-2. Tab completion.
+   - Tab: how long it takes in a long file, and with an object from the last run.
+2. Review the menu: it is long without a Ctrl key. Perhaps an Edit page.
 
 ## MicroPython for Linux
 

@@ -35,7 +35,7 @@ _font = {}  # kept for the whole badge session: ctx holds a pointer to the data
 SHIFTED = {"UP": "TRIANGLE", "DOWN": "CROSS", "LEFT": "HOME", "RIGHT": "END",
            "BACKSPACE": "DELETE", "TAB": "UNTAB"}
 KEYS = ("Escape: menu", "Shift+Left/Right:", " start/end of line", "Shift+Up/Down:", " page up/down",
-        "Shift+Backspace:", " delete forwards", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
+        "Shift+Backspace:", " delete forwards", "Tab: finish a word", "Tab, Shift+Tab:", " indent", "Ctrl+R run",
         "Ctrl+K console", "Ctrl+S save", "Ctrl+O open", "Ctrl+N new", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
         " (again: next too)", "Ctrl+V paste above",
@@ -432,6 +432,47 @@ class TildaTextApp(app.App):
         n = len(self.clip)
         self._say("%d line%s %s" % (n, "" if n == 1 else "s", what))
 
+    def complete(self):
+        """Finish the word before the cursor. False if there isn't one."""
+        b, p = self.buffer, self.program
+        if not b.python:
+            return False
+        space = p.space if p and p.path == b.path and not p.running() else {}
+        return self._offer(b.lines, b.row, b.col, space, b.insert)
+
+    def _complete_from_menu(self):
+        self._close_panel()
+        if not self.complete():
+            self._say("Nothing to add")
+
+    def _complete_console(self):
+        page = self.console
+        if page.program.running():
+            return False
+        lines = page.typed.split("\n")
+        row = page.typed[:page.at].count("\n")
+        return self._offer(lines, row, len(page._line()), page.program.space, page._insert)
+
+    def _offer(self, lines, row, col, space, insert):
+        from .complete import common, complete
+        found = complete(lines, row, col, space)
+        if not found:
+            return False
+        part, names = found
+        page = self.panel  # the console, or None
+
+        def put(name):
+            self.panel = page
+            insert(name[len(part):])
+        if not names:
+            self._say("Nothing to add")
+        elif len(names) == 1 or len(common(names)) > len(part):
+            put(common(names))
+        else:
+            self.panel = Menu(part + "..", [(name, lambda name=name: put(name)) for name in names],
+                              lambda: put(part))
+        return True
+
     # ---- running it ------------------------------------------------------
 
     def run_file(self):
@@ -551,6 +592,9 @@ class TildaTextApp(app.App):
         if self.sought:
             items.insert(1, ("Find next", self.find_next))
         items.insert(1, ("Find", self.find))
+        b = self.buffer
+        if b.python and b.lines[b.row][:b.col][-1:].strip():  # for a keyboard without Tab
+            items.insert(1, ("Complete word", self._complete_from_menu))
         if self.clip:
             items.insert(1, ("Paste", self.paste))
         items.insert(1, ("Cut next line" if self._goes_on("cut") else "Cut line", self.cut))
@@ -655,6 +699,8 @@ class TildaTextApp(app.App):
                     (self.panel.back or self._close_panel)()
                 elif ctrl and self.panel.full and name.lower() in ("r", "k"):
                     self.run_file() if name.lower() == "r" else self.show_console()
+                elif name == "TAB" and not shift and self.panel is self.console and self._complete_console():
+                    pass
                 elif ctrl and len(name) == 1:
                     pass  # not a letter to type
                 else:
@@ -701,6 +747,8 @@ class TildaTextApp(app.App):
         elif name == "ESCAPE":
             self._menu()
         else:
+            if name == "TAB" and self.complete():
+                return
             action = {"ENTER": b.newline, "BACKSPACE": b.backspace, "DELETE": b.delete, "TAB": b.tab,
                       "UNTAB": b.untab, "LEFT": b.left, "RIGHT": b.right, "HOME": b.home,
                       "END": b.end}.get(name)

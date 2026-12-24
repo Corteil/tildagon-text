@@ -17,11 +17,12 @@ been tested on a computer so far.
 
 | Key | Does |
 |---|---|
-| Escape, or badge C | Menu: Run, Output, Console, Save, Undo, Redo, Copy line, Cut line, Paste, Find, Find next, Go to line, Save as, Open, New, Settings, Monitor, Keys, Leave |
+| Escape, or badge C | Menu: Run, Output, Console, Save, Undo, Redo, Copy line, Cut line, Paste, Complete word, Find, Find next, Go to line, Save as, Open, New, Settings, Monitor, Keys, Leave |
 | Arrows | Move |
 | Shift + Left / Right | Start / end of the line |
 | Shift + Up / Down, Triangle / Cross, badge A / D | Page up / down |
 | Shift + Backspace | Delete forwards |
+| Tab after a word | Finish it, or list what it could be |
 | Tab, Shift + Tab | Indent, and back |
 | Ctrl + R | Run |
 | Ctrl + K | Console |
@@ -52,6 +53,13 @@ the arrows and page keys scroll back through the last 300 lines. After an error,
 - A plain program should leave the screen alone: the editor is drawing on it.
 - What an imported module prints goes to USB, not to the output page.
 
+## Finishing words
+
+In a Python file and in the console, Tab after a letter or a dot finishes the word. If several fit, it adds
+what they share, and the next Tab lists them. It knows Python's own words, the words in the file, and the
+variables of the last run. After a dot it knows what is in a module or in one of those variables. For anything
+else it offers the names used after a dot in the file. It doesn't import your own modules to look inside them.
+
 ## Console
 
 **Console** in the menu, or Ctrl + K, gives a `>>>` prompt with the variables and functions of the file last
@@ -75,14 +83,14 @@ Leaving TildaText gives the monitor back to the badge's picture.
 ```
 mpremote mkdir :apps/tildagon_text
 mpremote mkdir :apps/tildagon_text/fonts
-mpremote cp __init__.py app.py editor.py files.py highlight.py monitor.py output.py runner.py textmode.py metadata.json :apps/tildagon_text/
+mpremote cp __init__.py app.py complete.py editor.py files.py highlight.py monitor.py output.py runner.py textmode.py metadata.json :apps/tildagon_text/
 mpremote cp fonts/cousine.ctxf :apps/tildagon_text/fonts/
 mpremote reset
 ```
 
 ## Tests
 
-On a computer: `python3 tests/test_highlight.py`, `tests/test_editor.py`, `tests/test_app.py` and
+On a computer: `python3 tests/test_highlight.py`, `tests/test_editor.py`, `tests/test_complete.py`, `tests/test_app.py` and
 `tests/test_runner.py`. The last also runs on MicroPython 1.28 for Linux: `micropython tests/test_runner.py`.
 
 `textmode.py` is a copy from the HDMI hexpansion's repository (`firmware/text-test/badge`): change it there.
