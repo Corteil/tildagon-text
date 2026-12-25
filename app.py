@@ -59,7 +59,7 @@ KEYS = ("Escape: menu", "Shift+arrows: select",
         "Ctrl+Tab: next file", "Logo+Tab: next file", "Ctrl+Z undo",
         "Ctrl+Y redo", "Ctrl+C copy line", "Ctrl+X cut line",
         " (again: next too)", "Ctrl+V paste above",
-        "Ctrl+F find", "Ctrl+G find next", "Ctrl+L go to line", "Ctrl+Up/Down:", " top/end of file", "Badge F: leave")
+        "Ctrl+F find", "Ctrl+G find next", "Ctrl+L go to line", "Ctrl+Up/Down:", " top/end of file", "Badge F: exit")
 
 
 def mono_ratio(ctx):
@@ -771,7 +771,7 @@ class TildaTextApp(app.App):
         items = [
             ("File", self._file_menu), ("Edit", self._edit_menu),
             ("Settings", self._settings), ("Monitor: " + ("ON" if self.monitor else "OFF"), switch),
-            ("Keys", lambda: self._list_keys()), ("Leave", self.leave)]
+            ("Keys", lambda: self._list_keys()), ("Exit", self.leave)]
         if self.program:
             items.insert(0, ("Clear console", self.clear_console))
         items.insert(0, ("Console", self.show_console))
