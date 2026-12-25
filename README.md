@@ -18,7 +18,7 @@ been tested on a computer so far.
 
 | Key | Does |
 |---|---|
-| Escape, or badge C | Menu: Run, Output, Console, Clear console, File, Edit, Settings, Monitor, Keys, Leave |
+| Escape, or badge C | Menu: Run, Output, Console, Clear console, File, Edit, Settings, Monitor, Keys, Exit |
 | File, in the menu | Save, Save as, Open, New, Close, and the list of open files |
 | Edit, in the menu | Undo, Redo, Copy line, Cut line, Paste, Complete word, Find, Find next, Go to line |
 | Arrows | Move |
@@ -48,7 +48,7 @@ been tested on a computer so far.
 | Ctrl + S, O, N, W | Save, Open, New, Close |
 | Ctrl + Tab, or logo + Tab | The next open file. With Shift: the one before |
 | Ctrl + Up / Down | Top / end of the file |
-| Badge F | Leave |
+| Badge F | Exit |
 
 Tab, Ctrl, the logo and the shape keys need a newer keyboard driver than the stock one
 ([pull request](https://github.com/sodoku/tildagon-keebdexpansion/pull/5)). The menu does the same jobs.
@@ -77,7 +77,7 @@ the arrows and page keys scroll back through the last 300 lines. After an error,
 
 - **Escape stops it**, the next time it prints, sleeps or waits in `input()`. A program that does none of
   those can't be stopped: the editor carries on beside it, but nothing else can be run until the badge restarts.
-- **A badge app** (a file with `__app_export__`) opens as a real app. Leave it to come back here. If it
+- **A badge app** (a file with `__app_export__`) opens as a real app. Exit it to come back here. If it
   crashes while drawing or updating, the output page has the error. In a button handler, the error only goes to USB.
 - `asyncio` only works in a badge app: the badge has one list of tasks, which a plain program would take over.
 - A plain program should leave the screen alone: the editor is drawing on it.
