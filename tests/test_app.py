@@ -11,7 +11,7 @@ import fake_badge as fake  # noqa: E402
 from fake_badge import Ctx, Screen, badge, key, typed  # noqa: E402
 from tildatext import files, monitor  # noqa: E402
 from tildatext.editor import Buffer  # noqa: E402
-from tildatext.app import Menu, TildaTextApp  # noqa: E402
+from tildatext.app import Menu, Prompt, TildaTextApp  # noqa: E402
 
 
 def screen_words(app):
@@ -661,6 +661,43 @@ __app_export__ = Mine
         key("L", ctrl=True)
         key("C", ctrl=True)
         self.assertEqual(self.app.panel.text, "")
+
+    def test_cursor_in_a_prompt(self):
+        app = self.app
+        key("DIAMOND", shift=True)
+        typed("/ab.py")
+        page = app.panel
+        for _ in range(3):
+            key("LEFT")
+        self.assertEqual((page.text, page.at), ("/ab.py", 3))  # it moves, and deletes nothing
+        typed("c")
+        self.assertEqual(page.text, "/abc.py")
+        key("BACKSPACE")
+        key("BACKSPACE")
+        self.assertEqual((page.text, page.at), ("/a.py", 2))
+        key("BACKSPACE", shift=True)  # forwards
+        self.assertEqual((page.text, page.at), ("/apy", 2))
+        key("LEFT", shift=True)
+        key("LEFT")
+        key("BACKSPACE")
+        self.assertEqual((page.text, page.at), ("/apy", 0))
+        key("RIGHT", shift=True)
+        key("RIGHT")
+        key("BACKSPACE", shift=True)
+        self.assertEqual((page.text, page.at), ("/apy", 4))
+
+    def test_long_line_in_a_prompt(self):
+        page = Prompt("Save as", "0123456789abcdef", None)
+        self.assertEqual(page.shown(4, 9)[::2], (["89abcdef", "", "Enter: OK", "Escape: back"], 8))
+        for _ in range(8):
+            page.key("LEFT")
+        self.assertEqual((page.shown(4, 9)[0][0], page.shown(4, 9)[2]), ("89abcdef", 0))
+        page.key("LEFT")
+        self.assertEqual((page.shown(4, 9)[0][0], page.shown(4, 9)[2]), ("789abcde", 0))
+        self.assertEqual((page.shown(4, 40)[0][0], page.shown(4, 40)[2]), ("0123456789abcdef", 7))
+        self.assertEqual(page.shown(4, 9)[2], 0)  # the other screen left this one alone
+        page.key("END")
+        self.assertEqual(page.shown(4, 9)[2], 8)
 
     def test_shape_keys(self):
         app = self.app

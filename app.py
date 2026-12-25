@@ -114,18 +114,37 @@ class Prompt:
         self.title, self.text, self.done, self.back = title, text, done, back
         self.strip = strip
         self.empty = empty  # what Enter does while nothing is typed
+        self.at = len(text)  # the cursor
+        self.left = {}  # the first character shown, for each width: the screens differ
 
     def key(self, name):
+        at = self.at
         if name == "ENTER":
             self.done(self.text.strip() if self.strip else self.text)
-        elif name in ("BACKSPACE", "LEFT"):
-            self.text = self.text[:-1]
+        elif name == "BACKSPACE":
+            if at:
+                self.text = self.text[:at - 1] + self.text[at:]
+                self.at -= 1
+        elif name == "DELETE":
+            self.text = self.text[:at] + self.text[at + 1:]
+        elif name == "LEFT":
+            self.at = max(0, at - 1)
+        elif name == "RIGHT":
+            self.at = min(len(self.text), at + 1)
+        elif name == "HOME":
+            self.at = 0
+        elif name == "END":
+            self.at = len(self.text)
         elif len(name) == 1 and len(self.text) < 100:
-            self.text += name
+            self.text = self.text[:at] + name + self.text[at:]
+            self.at += 1
 
     def shown(self, rows, cols=PANEL_COLS):
-        text = self.text[-(cols - 1):]
-        return [text, "", "Enter: " + ("OK" if text else self.empty), "Escape: back"][:rows], None, len(text)
+        wide = cols - 1  # leaves a place for the cursor after the end
+        left = min(self.left.get(cols, 0), self.at, max(0, len(self.text) - wide))
+        left = self.left[cols] = max(left, self.at - wide)
+        return ([self.text[left:left + wide], "", "Enter: " + ("OK" if self.text else self.empty),
+                 "Escape: back"][:rows], None, self.at - left)
 
 
 class TildaTextApp(app.App):
@@ -1066,7 +1085,7 @@ class TildaTextApp(app.App):
                 elif ctrl and len(name) == 1:
                     pass  # not a letter to type
                 else:
-                    if self.panel.full and (shift or ctrl):
+                    if (shift or ctrl) and (self.panel.full or isinstance(self.panel, Prompt)):
                         name = SHIFTED.get(name, name)
                     self.panel.key(name)
             elif ctrl:
