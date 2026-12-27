@@ -155,7 +155,8 @@ class TildaTextApp(app.App):
         self.panel = None
         self.monitor = None
         self.message, self.message_at = "", 0
-        self.folder = "/sdcard" if files.is_dir("/sdcard") else "/"
+        cards = files.sd_cards()
+        self.folder = cards[0] if len(cards) == 1 else "/"  # with two or more, "/" lists them
         self.shift = self.ctrl = self.fn = self.logo = False
         self.held = None        # (key, shift, ctrl) being held, to repeat it
         self.held_name = None   # what the keyboard calls it

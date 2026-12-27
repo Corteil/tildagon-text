@@ -22,6 +22,15 @@ def is_dir(path):
         return False
 
 
+def sd_cards():
+    """Where the SD cards are mounted, by any driver: /sdcard, /sdcard_1, /sdcard_6_2 ..."""
+    try:
+        import vfs
+        return sorted(m[1] for m in vfs.mount() if m[1].startswith("/sdcard"))
+    except (ImportError, OSError):
+        return []
+
+
 def join(folder, name):
     return folder.rstrip("/") + "/" + name
 
