@@ -5,8 +5,7 @@ the Keebdexpansion keyboard. It shows on the badge, or on a monitor through the
 [HDMI hexpansion](https://github.com/Corteil/tildagon-HDMI-hextension) as 80×30 characters.
 [Design](https://claude.ai/artifact/8DSuyHEVqHs5wAhtLJG4rQ).
 
-**Status: new, not released.** It edits, saves, opens and runs files. Running and the console have only
-been tested on a computer so far.
+**Status: 0.1.0.** It edits, saves, opens and runs files, and has a Python console.
 
 - Opens any text file that fits in the memory, on the badge or an SD card (worked out from tests on a computer: about 400 KB)
 - Python: colours, line numbers, and indents after a line ending in `:`
@@ -113,6 +112,8 @@ Off to start with. Turn it on with **Monitor** in the menu; TildaText remembers.
 Leaving TildaText gives the monitor back to the badge's picture.
 
 ## Install
+
+From the badge's app store, under Apps. Or by hand:
 
 ```
 mpremote mkdir :apps/tildagon_text

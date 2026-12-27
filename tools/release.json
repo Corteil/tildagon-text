@@ -1,0 +1,23 @@
+{
+    "name": "TildaText",
+    "folder": "tildagon_text",
+    "compile": [
+        "app.py",
+        "complete.py",
+        "editor.py",
+        "files.py",
+        "highlight.py",
+        "monitor.py",
+        "output.py",
+        "runner.py",
+        "textmode.py"
+    ],
+    "copy": [
+        "__init__.py",
+        "metadata.json",
+        "tildagon.toml",
+        "LICENSE",
+        "fonts/LICENSE-Cousine.txt",
+        "fonts/cousine.ctxf"
+    ]
+}
